@@ -20,6 +20,11 @@ const BINANCE_ENDPOINTS = new Set([
 ]);
 const BINANCE_SYMBOLS = new Set(["XAUUSDT", "BTCUSDT", "SNDKUSDT", "SKHYNIXUSDT"]);
 const BINANCE_INTERVALS = new Set(["15m", "1h", "4h"]);
+export function isPublicDataPath(pathname) {
+  return pathname === '/api/copy-trading' || (
+    pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))
+  );
+}
 const PUBLIC_ASSETS = new Set([
   "/", "/index", "/index.html", "/copy-trading", "/copy-trading.html",
   "/paper-trading.css", "/paper-trading.js", "/binance-xau.js", "/price-action-zones.js",
@@ -290,6 +295,7 @@ async function handleBinanceApi(request, executionContext) {
     try {
       const response = await fetch(upstreamUrl, {
         headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(4000),
         cf: { cacheTtl: 0, cacheEverything: false }
       });
       lastResponse = response;

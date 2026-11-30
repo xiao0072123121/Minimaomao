@@ -4,7 +4,7 @@
   const PAGE_LOCATION = window.location;
   const USE_PROXY = PAGE_LOCATION.protocol === "https:" && !["localhost", "127.0.0.1"].includes(PAGE_LOCATION.hostname);
   const DIRECT_API = "https://fapi.binance.com";
-  const API_ROOT = USE_PROXY ? `${PAGE_LOCATION.origin}/api/binance` : DIRECT_API;
+  const API_ROOT = USE_PROXY ? new URL("api/binance", PAGE_LOCATION.href).href : DIRECT_API;
   const WS_ROOT = "wss://fstream.binance.com/ws";
   const HOUR = 60 * 60 * 1000;
   const FRAME_CONFIG = Object.freeze({

@@ -160,7 +160,7 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
     const timeout = setTimeout(() => controller.abort(), 22000);
     byId('refresh-state').textContent = '正在检查最新记录…';
     try {
-      const response = await fetch('/api/copy-trading?portfolio_id=' + encodeURIComponent(portfolioId), {cache: 'no-store', signal: controller.signal});
+      const response = await fetch('./api/copy-trading?portfolio_id=' + encodeURIComponent(portfolioId), {cache: 'no-store', signal: controller.signal});
       if (!response.ok) throw new Error('读取失败');
       const data = await response.json();
       if (sequence !== requestSequence || portfolioId !== selectedId) return;
