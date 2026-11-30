@@ -153,6 +153,10 @@ body:not(.monitor-active) .symbol-switcher { display: none; }
 .monitor-chart-card { margin-top: 14px; overflow: hidden; }
 .monitor-chart-card .chart-head { padding: 14px 16px 10px; }
 .monitor-chart-card .chart-wrap { height: 500px; }
+.macro-chart-wrap { height: clamp(220px, 35vw, 340px); margin: 0 12px; }
+.macro-chart-wrap svg { display: block; width: 100%; height: 100%; }
+#macro-monitor a { color: var(--muted); text-underline-offset: 3px; }
+#macro-monitor .chart-foot { flex-wrap: wrap; }
 .monitor-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .method-card { padding: 16px; }
 .method-card > span { display: block; margin-bottom: 6px; color: var(--gold); font-size: 10px; letter-spacing: .08em; }

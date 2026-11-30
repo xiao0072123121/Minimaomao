@@ -1,4 +1,5 @@
 import { copyTradingSnapshot } from './copy-trading.js';
+import { macroSnapshot } from './macro-market.js';
 
 const DEFAULT_USERNAME = "monitor";
 const MINIMUM_PASSWORD_LENGTH = 12;
@@ -21,7 +22,7 @@ const BINANCE_ENDPOINTS = new Set([
 const BINANCE_SYMBOLS = new Set(["XAUUSDT", "BTCUSDT", "SNDKUSDT", "SKHYNIXUSDT"]);
 const BINANCE_INTERVALS = new Set(["15m", "1h", "4h"]);
 export function isPublicDataPath(pathname) {
-  return pathname === '/api/copy-trading' || (
+  return ['/api/copy-trading','/api/macro/quote','/api/macro/history'].includes(pathname) || (
     pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))
   );
 }
@@ -29,7 +30,7 @@ const PUBLIC_ASSETS = new Set([
   "/", "/index", "/index.html", "/copy-trading", "/copy-trading.html",
   "/paper-trading.css", "/paper-trading.js", "/binance-xau.js", "/price-action-zones.js",
   "/volume-profile.js", "/liquidation-calculator.js", "/cloud-sync.js",
-  "/copy-trading.js", "/copy-trading-records.js", "/robots.txt"
+  "/copy-trading.js", "/copy-trading-records.js", "/macro-monitor.js", "/robots.txt"
 ]);
 
 const encoder = new TextEncoder();
@@ -41,7 +42,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261126-public-dashboard"
+    "X-App-Version": "20261130-macro-monitor"
   };
 }
 
@@ -332,6 +333,10 @@ async function handleBinanceApi(request, executionContext) {
 export default {
   async fetch(request, env, executionContext) {
     const pathname = new URL(request.url).pathname;
+    if (pathname === '/api/macro/quote' || pathname === '/api/macro/history') {
+      const {http_status, ...data} = await macroSnapshot(request, env.MACRO_LOCAL === true);
+      return jsonResponse(data, http_status || 200);
+    }
     if (pathname === '/api/copy-trading') {
       const data = await copyTradingSnapshot(request, executionContext, env.COPY_TRADING_RELAY_PREFIX || COPY_TRADING_RELAY_PREFIX);
       const {http_status, ...body} = data;

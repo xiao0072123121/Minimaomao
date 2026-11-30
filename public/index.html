@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Binance行情分析</title>
-  <link rel="stylesheet" href="paper-trading.css?v=20261126-public-access">
+  <link rel="stylesheet" href="paper-trading.css?v=20261130-macro-monitor">
 </head>
 <body class="monitor-active">
   <div class="app-shell">
@@ -34,12 +34,15 @@
           <button class="symbol-button" data-symbol="BTCUSDT" type="button">比特币 · BTCUSDT</button>
           <button class="symbol-button" data-symbol="SNDKUSDT" type="button">SanDisk · SNDKUSDT</button>
           <button class="symbol-button" data-symbol="SKHYNIXUSDT" type="button">SK hynix · SKHYNIXUSDT</button>
+          <button class="symbol-button" data-symbol="DXY" type="button">美元指数 · DXY</button>
+          <button class="symbol-button" data-symbol="US10Y" type="button">美债10年收益率 · US10Y</button>
         </nav>
       </header>
 
       <div id="error-banner" class="error-banner" role="alert"></div>
 
       <section id="view-monitor" class="app-view active monitor-view" data-app-view="monitor">
+        <div id="contract-monitor">
         <div class="monitor-overview">
           <article class="panel monitor-price-card">
             <div class="monitor-card-head"><div id="market-symbol" class="monitor-eyebrow">BINANCE FUTURES · XAUUSDT</div><div id="live-state" class="live-state"><span class="live-dot"></span><span id="live-text">正在连接实时价格</span></div></div>
@@ -120,6 +123,24 @@
           </div>
           <div class="chart-foot"><span>红色上涨，绿色下跌；图中不显示支撑压力色带。</span><span id="chart-note">等待历史价格…</span></div>
         </section>
+        </div>
+
+        <div id="macro-monitor" hidden>
+          <div class="monitor-overview">
+            <article class="panel monitor-price-card">
+              <div class="monitor-card-head"><div id="macro-symbol" class="monitor-eyebrow"></div></div>
+              <div class="price-line"><span id="macro-value" class="price">—</span><span id="macro-unit" class="unit"></span></div>
+              <div class="monitor-meta"><span id="macro-time">等待报价</span><a id="macro-quote-source" target="_blank" rel="noopener noreferrer">报价来源</a></div>
+            </article>
+            <article class="panel monitor-stat-card"><span>较上次收盘</span><div id="macro-change" class="day-change-value">—</div><small>上次收盘 <b id="macro-previous">—</b></small></article>
+            <article class="panel monitor-stat-card"><span>当日区间</span><div class="range-pair monitor-range"><div><span>最高</span><b id="macro-high">—</b></div><div><span>最低</span><b id="macro-low">—</b></div></div></article>
+          </div>
+          <section class="panel monitor-chart-card macro-chart-card">
+            <div class="chart-head"><div><h2>日度参考走势</h2><p id="macro-history-note">等待读取</p></div></div>
+            <div class="macro-chart-wrap"><svg id="macro-chart" role="img" aria-label="最近交易日日度参考走势"></svg></div>
+            <div class="chart-foot"><a id="macro-history-source" target="_blank" rel="noopener noreferrer"></a><span id="macro-range"></span></div>
+          </section>
+        </div>
 
       </section>
 
@@ -257,7 +278,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="volume-profile.js?v=20260821-low-load-profile-v1"></script>
   <script src="price-action-zones.js?v=20260825-major-zones-v1"></script>
-  <script src="binance-xau.js?v=20261130-backup-entry"></script>
+  <script src="macro-monitor.js?v=20261130-macro-monitor"></script>
+  <script src="binance-xau.js?v=20261130-macro-monitor"></script>
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>

@@ -47,6 +47,7 @@
     dayStatsTimer: null,
     frameRefreshTimer: null,
     reconnectAttempt: 0,
+    macroActive: false,
     chartMeta: null,
     zoneRoleSignature: ""
   };
@@ -678,6 +679,7 @@
       state.priceSocket.onclose = null;
       state.priceSocket.close();
     }
+    window.macroMonitor?.stop();
   }
 
   function currentQuoteSnapshot() {
@@ -719,7 +721,8 @@
   }
 
   async function switchSymbol(symbol) {
-    if (!SYMBOLS[symbol]) return;
+    const macro = window.macroMonitor?.supports(symbol) || false;
+    if (!macro && !SYMBOLS[symbol]) return;
     state.loadGeneration += 1;
     state.abortController?.abort();
     state.abortController = new AbortController();
@@ -729,6 +732,17 @@
       state.priceSocket.close();
       state.priceSocket = null;
     }
+    state.macroActive = macro;
+    document.querySelectorAll(".symbol-button").forEach((button) => button.classList.toggle("active", button.dataset.symbol === symbol));
+    $("contract-monitor").hidden = macro;
+    $("macro-monitor").hidden = !macro;
+    showError("");
+    if (macro) {
+      $("brand-subtitle").textContent = `${symbol} · 市场报价与日度参考走势`;
+      window.macroMonitor.select(symbol);
+      return;
+    }
+    window.macroMonitor?.stop();
     state.symbol = symbol;
     state.price = NaN;
     state.priceAt = 0;
@@ -741,7 +755,6 @@
     state.visibleBars = 100;
     state.reconnectAttempt = 0;
     window.dispatchEvent(new CustomEvent("market-symbol", { detail: { symbol } }));
-    document.querySelectorAll(".symbol-button").forEach((button) => button.classList.toggle("active", button.dataset.symbol === symbol));
     $("brand-subtitle").textContent = `${symbol} · 实时价格与H4/H1固定区域`;
     $("market-symbol").textContent = `BINANCE FUTURES · ${symbol}`;
     $("current-price").textContent = "—";
@@ -766,12 +779,12 @@
     state.abortController = new AbortController();
     await switchSymbol(state.symbol);
     state.pricePollTimer = setInterval(() => {
-      if (!state.priceSocket || state.priceSocket.readyState !== WebSocket.OPEN || Date.now() - state.priceAt > 10_000) {
+      if (!state.macroActive && (!state.priceSocket || state.priceSocket.readyState !== WebSocket.OPEN || Date.now() - state.priceAt > 10_000)) {
         requestPriceOnce();
       }
     }, PRICE_FALLBACK_INTERVAL);
-    state.dayStatsTimer = setInterval(requestDayStats, DAY_STATS_REFRESH_INTERVAL);
-    state.frameRefreshTimer = setInterval(() => loadFrames({ incremental: true, quiet: true }), FRAME_REFRESH_INTERVAL);
+    state.dayStatsTimer = setInterval(() => { if (!state.macroActive) requestDayStats(); }, DAY_STATS_REFRESH_INTERVAL);
+    state.frameRefreshTimer = setInterval(() => { if (!state.macroActive) loadFrames({ incremental: true, quiet: true }); }, FRAME_REFRESH_INTERVAL);
   }
 
   window.marketMonitor = {
