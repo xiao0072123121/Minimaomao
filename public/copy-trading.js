@@ -1,4 +1,4 @@
-import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-holding-marks';
+import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-holding-last-price';
 
 (() => {
   'use strict';
@@ -19,18 +19,19 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   let requestController = null;
   let statusMessage = '';
   let statusWarning = false;
-  const markInterval = 15000;
-  let markedRows = [];
-  let marks = new Map();
-  let marksTimer;
-  let marksRequest;
-  let marksKey = '';
-  let lastMarkAttempt = 0;
+  const priceInterval = 15000;
+  let pricedRows = [];
+  let prices = new Map();
+  let priceSnapshotTime = 0;
+  let pricesTimer;
+  let pricesRequest;
+  let pricesKey = '';
+  let lastPriceAttempt = 0;
   const active = () => root.classList.contains('active') && !document.hidden;
   function schedule() { clearTimeout(timer); if (active()) timer = setTimeout(refresh, Math.max(0, 120000 - (Date.now() - lastCheckedAt))); }
   function activate() {
     clearTimeout(timer);
-    checkMarks();
+    checkPrices();
     if (!active()) return;
     if (!snapshot || Date.now() - lastCheckedAt >= 120000) refresh();
     else schedule();
@@ -38,71 +39,73 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   const number = value => value == null || !Number.isFinite(Number(value)) ? '—' :
     Number(value).toLocaleString('en-US', {maximumFractionDigits: 10});
   const pnlFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2, signDisplay:'exceptZero'});
-  function paintMarks() {
-    const cutoff = Date.now() - 45000;
-    for (const {holding, priceCell, pnlCell} of markedRows) {
-      const mark = marks.get(holding.symbol);
-      const price = mark && mark.time >= cutoff ? mark.price : null;
+  function paintPrices() {
+    const fresh = priceSnapshotTime >= Date.now() - 45000;
+    for (const {holding, priceCell, pnlCell} of pricedRows) {
+      const quote = fresh ? prices.get(holding.symbol) : null;
+      const price = quote?.price ?? null;
       priceCell.textContent = number(price);
-      priceCell.title = price === null ? '' : '币安标记价格 · ' + new Date(mark.time).toLocaleTimeString('zh-CN', {timeZone:'Asia/Shanghai'});
+      priceCell.title = quote ? '币安最新成交价 · ' + new Date(quote.time).toLocaleString('sv-SE', {timeZone:'Asia/Shanghai'}) + '（北京时间）' : '';
       const pnl = estimateUnrealized(holding, price);
       pnlCell.textContent = pnl ? `${pnlFormat.format(pnl.value)} ${pnl.quote}` : '—';
       pnlCell.classList.toggle('metric-positive', pnl?.value >= .005);
       pnlCell.classList.toggle('metric-negative', pnl?.value <= -.005);
     }
   }
-  function stopMarks() {
-    clearTimeout(marksTimer);
-    marksRequest?.abort();
-    marksRequest = null;
-    marksKey = '';
+  function stopPrices() {
+    clearTimeout(pricesTimer);
+    pricesRequest?.abort();
+    pricesRequest = null;
+    pricesKey = '';
   }
-  function checkMarks() {
-    clearTimeout(marksTimer);
-    if (!active() || !markedRows.length) {
-      stopMarks();
+  function checkPrices() {
+    clearTimeout(pricesTimer);
+    if (!active() || !pricedRows.length) {
+      stopPrices();
       return;
     }
-    const symbols = [...new Set(markedRows.map(({holding}) => holding.symbol))]
+    const symbols = [...new Set(pricedRows.map(({holding}) => holding.symbol))]
       .filter(symbol => /^[\p{L}\p{N}_-]{1,32}$/u.test(symbol)).sort();
     if (!symbols.length) {
-      stopMarks();
+      stopPrices();
       return;
     }
     const key = symbols.join(',');
-    paintMarks();
-    if (key === marksKey) {
-      if (marksRequest) return;
-      const wait = lastMarkAttempt + markInterval - Date.now();
+    paintPrices();
+    if (key === pricesKey) {
+      if (pricesRequest) return;
+      const wait = lastPriceAttempt + priceInterval - Date.now();
       if (wait > 0) {
-        marksTimer = setTimeout(checkMarks, wait);
+        pricesTimer = setTimeout(checkPrices, wait);
         return;
       }
     }
-    refreshMarks(key);
+    refreshPrices(key);
   }
-  async function refreshMarks(key) {
-    marksRequest?.abort();
+  async function refreshPrices(key) {
+    pricesRequest?.abort();
     const controller = new AbortController();
-    marksRequest = controller;
-    marksKey = key;
-    lastMarkAttempt = Date.now();
+    pricesRequest = controller;
+    pricesKey = key;
+    lastPriceAttempt = Date.now();
     const timeout = setTimeout(() => controller.abort(), 9000);
     try {
-      const response = await fetch('./api/copy-trading/marks?' + new URLSearchParams({symbols:key}), {signal:controller.signal, cache:'no-store'});
+      const response = await fetch('./api/copy-trading/prices?' + new URLSearchParams({symbols:key}), {signal:controller.signal, cache:'no-store'});
       if (!response.ok) return;
       const data = await response.json();
-      if (marksRequest !== controller || !Array.isArray(data.marks)) return;
+      if (pricesRequest !== controller || !Array.isArray(data.prices)) return;
       const symbols = new Set(key.split(','));
-      marks = new Map(data.marks.filter(mark => mark && symbols.has(mark.symbol) && Number.isFinite(mark.price) &&
-        mark.price > 0 && Number.isSafeInteger(mark.time) && mark.time <= Date.now() + 5000).map(mark => [mark.symbol, mark]));
+      const latestTime = Date.now() + 5000;
+      priceSnapshotTime = Number.isSafeInteger(data.snapshot_time) && data.snapshot_time <= latestTime ? data.snapshot_time : 0;
+      prices = new Map(data.prices.filter(quote => quote && symbols.has(quote.symbol) && Number.isFinite(quote.price) &&
+        quote.price > 0 && Number.isSafeInteger(quote.time) && quote.time > 0 && quote.time <= latestTime).map(quote => [quote.symbol, quote]));
     } catch (_) {
-      // The freshness check keeps an unavailable or outdated mark out of P&L.
+      // The previous snapshot expires if the price request keeps failing.
     } finally {
       clearTimeout(timeout);
-      if (marksRequest === controller) {
-        marksRequest = null;
-        checkMarks();
+      if (pricesRequest === controller) {
+        pricesRequest = null;
+        checkPrices();
       }
     }
   }
@@ -116,13 +119,13 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   function holdingsTable(rows, values, message) {
     const body = byId('holdings-body');
     const fragment = document.createDocumentFragment();
-    markedRows = [];
+    pricedRows = [];
     for (const item of rows) {
       const row = document.createElement('tr');
       if (item.record_id) row.dataset.recordId = item.record_id;
       if (item.operation_count != null) row.dataset.operationCount = item.operation_count;
       for (const value of values(item)) cell(row, ...value);
-      markedRows.push({holding:item, priceCell:row.querySelector('.copy-holding-price'), pnlCell:row.querySelector('.copy-holding-pnl')});
+      pricedRows.push({holding:item, priceCell:row.querySelector('.copy-holding-price'), pnlCell:row.querySelector('.copy-holding-pnl')});
       fragment.append(row);
     }
     if (!rows.length) {
@@ -133,7 +136,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       fragment.append(row);
     }
     body.replaceChildren(fragment);
-    checkMarks();
+    checkPrices();
   }
   function renderTrades(trades, message) {
     const container = byId('trades');
@@ -383,7 +386,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   window.addEventListener('app-view-change', activate);
   window.addEventListener('pageshow', activate);
   document.addEventListener('visibilitychange', activate);
-  window.addEventListener('pagehide', () => { clearTimeout(timer); stopMarks(); });
+  window.addEventListener('pagehide', () => { clearTimeout(timer); stopPrices(); });
   present();
   activate();
 })();

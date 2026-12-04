@@ -13,11 +13,11 @@ function orderEffect(order) {
   return undefined;
 }
 
-export function estimateUnrealized(row, markPrice) {
+export function estimateUnrealized(row, currentPrice) {
   const quote = row.symbol?.match(/(USDT|USDC)(?:_\d{6})?$/)?.[1];
   const side = ({多:1, 空:-1})[row.direction];
-  if (!quote || !side || ![row.entry_price, row.remaining_quantity, markPrice].every(value => Number.isFinite(value) && value > 0)) return null;
-  const value = (markPrice - row.entry_price) * row.remaining_quantity * side;
+  if (!quote || !side || ![row.entry_price, row.remaining_quantity, currentPrice].every(value => Number.isFinite(value) && value > 0)) return null;
+  const value = (currentPrice - row.entry_price) * row.remaining_quantity * side;
   return Number.isFinite(value) ? {value, quote} : null;
 }
 

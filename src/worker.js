@@ -1,6 +1,6 @@
 import { copyTradingSnapshot } from './copy-trading.js';
 import { macroSnapshot } from './macro-market.js';
-import { MARK_PRICES_PATH, markPriceSnapshot } from './mark-prices.js';
+import { LAST_PRICES_PATH, MARK_PRICES_PATH, lastPriceSnapshot, markPriceSnapshot } from './mark-prices.js';
 
 const DEFAULT_USERNAME = "monitor";
 const MINIMUM_PASSWORD_LENGTH = 12;
@@ -24,7 +24,7 @@ const BINANCE_ENDPOINTS = new Set([
 const BINANCE_SYMBOLS = new Set(["XAUUSDT", "BTCUSDT", "SNDKUSDT", "SKHYNIXUSDT"]);
 const BINANCE_INTERVALS = new Set(["15m", "1h", "4h"]);
 export function isPublicDataPath(pathname) {
-  return ['/api/copy-trading',MARK_PRICES_PATH,'/api/macro/quote','/api/macro/history'].includes(pathname) || (
+  return ['/api/copy-trading',MARK_PRICES_PATH,LAST_PRICES_PATH,'/api/macro/quote','/api/macro/history'].includes(pathname) || (
     pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))
   );
 }
@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-mark-relay"
+    "X-App-Version": "20261204-holding-last-price"
   };
 }
 
@@ -344,9 +344,10 @@ export default {
       const {http_status, ...body} = data;
       return jsonResponse(body, http_status || 200);
     }
-    if (pathname === MARK_PRICES_PATH) {
+    if (pathname === MARK_PRICES_PATH || pathname === LAST_PRICES_PATH) {
       const relay = env.MARK_PRICES_LOCAL === true ? null : MARK_PRICES_RELAY_ORIGIN;
-      const {http_status, ...data} = await markPriceSnapshot(request, relay);
+      const readPrice = pathname === LAST_PRICES_PATH ? lastPriceSnapshot : markPriceSnapshot;
+      const {http_status, ...data} = await readPrice(request, relay);
       return jsonResponse(data, http_status || 200);
     }
     if (pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))) {

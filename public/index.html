@@ -165,8 +165,8 @@
           <div class="section-toolbar">
             <div><h2 id="copy-holdings-title">正在持仓</h2><p id="copy-holdings-count">等待读取</p></div>
           </div>
-          <div class="table-wrap"><table class="data-table copy-holdings-table"><thead><tr><th>品种 / 方向</th><th>持仓均价</th><th>标记价格</th><th>持仓数量</th><th>预估盈亏</th><th>开仓时间（北京时间）</th><th>最新操作</th></tr></thead><tbody id="copy-holdings-body"><tr class="empty-row"><td colspan="7">等待读取持仓记录</td></tr></tbody></table></div>
-          <p class="copy-notes copy-holdings-note">标记价格每 15 秒检查。预估盈亏按剩余仓位计算，未扣手续费和资金费。报价或持仓数据不足时，预估盈亏显示“—”。</p>
+          <div class="table-wrap"><table class="data-table copy-holdings-table"><thead><tr><th>品种 / 方向</th><th>持仓均价</th><th>当前价格</th><th>持仓数量</th><th>预估盈亏</th><th>开仓时间（北京时间）</th><th>最新操作</th></tr></thead><tbody id="copy-holdings-body"><tr class="empty-row"><td colspan="7">等待读取持仓记录</td></tr></tbody></table></div>
+          <p class="copy-notes copy-holdings-note">当前价格取币安合约最新成交价，每 15 秒检查。预估盈亏按剩余仓位计算，手续费和资金费另计。报价或持仓数据不足时，预估盈亏显示“—”。</p>
         </section>
         <section class="panel section-panel" aria-labelledby="copy-records-title">
           <div class="section-toolbar">
@@ -294,6 +294,6 @@
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>
-  <script type="module" src="copy-trading.js?v=20261204-holding-marks"></script>
+  <script type="module" src="copy-trading.js?v=20261204-holding-last-price"></script>
 </body>
 </html>
