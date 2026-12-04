@@ -1,4 +1,4 @@
-import { copyTradingSnapshot } from './copy-trading.js';
+import { COPY_TRADES_PATH, copyTradingSnapshot } from './copy-trading.js';
 import { macroSnapshot } from './macro-market.js';
 import { LAST_PRICES_PATH, MARK_PRICES_PATH, lastPriceSnapshot, markPriceSnapshot } from './mark-prices.js';
 
@@ -24,7 +24,7 @@ const BINANCE_ENDPOINTS = new Set([
 const BINANCE_SYMBOLS = new Set(["XAUUSDT", "BTCUSDT", "SNDKUSDT", "SKHYNIXUSDT"]);
 const BINANCE_INTERVALS = new Set(["15m", "1h", "4h"]);
 export function isPublicDataPath(pathname) {
-  return ['/api/copy-trading',MARK_PRICES_PATH,LAST_PRICES_PATH,'/api/macro/quote','/api/macro/history'].includes(pathname) || (
+  return ['/api/copy-trading',COPY_TRADES_PATH,MARK_PRICES_PATH,LAST_PRICES_PATH,'/api/macro/quote','/api/macro/history'].includes(pathname) || (
     pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))
   );
 }
@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-holding-last-price"
+    "X-App-Version": "20261204-weekly-copy-trades"
   };
 }
 
@@ -339,7 +339,7 @@ export default {
       const {http_status, ...data} = await macroSnapshot(request, env.MACRO_LOCAL === true);
       return jsonResponse(data, http_status || 200);
     }
-    if (pathname === '/api/copy-trading') {
+    if (pathname === '/api/copy-trading' || pathname === COPY_TRADES_PATH) {
       const data = await copyTradingSnapshot(request, executionContext, env.COPY_TRADING_RELAY_PREFIX || COPY_TRADING_RELAY_PREFIX);
       const {http_status, ...body} = data;
       return jsonResponse(body, http_status || 200);

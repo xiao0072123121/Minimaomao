@@ -62,6 +62,22 @@ class RelayTest(unittest.TestCase):
         self.assertIsNone(value["data"])
         self.assertIsNone(value["fetched_at"])
 
+    def test_weekly_order_pages_are_scoped_and_cached(self):
+        calls = []
+        def fetch(section, portfolio_id, page=1, size=20):
+            calls.append((section, portfolio_id, page, size))
+            return {"data": {"list": [page]}}
+        records = relay.Records([{"id": ID}], fetch=fetch)
+        first = records.get("order-history", ID)
+        second = records.get("order-history", ID, 2, 50)
+        self.assertNotEqual(first, second)
+        self.assertEqual(records.get("order-history", ID, 2, 50), second)
+        for section, page, size in [("position-history", 2, 50), ("order-history", 21, 50),
+                                    ("order-history", 1, 200), ("order-history", True, 50)]:
+            with self.assertRaises(ValueError):
+                records.get(section, ID, page, size)
+        self.assertEqual(calls, [("order-history", ID, 1, 20), ("order-history", ID, 2, 50)])
+
     def test_source_request_is_fixed_and_anonymous(self):
         class Response:
             def __enter__(self): return self

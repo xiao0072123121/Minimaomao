@@ -13,17 +13,19 @@ MAX_BYTES = 128 * 1024
 TTL = 120
 PREFIX = "/minimaomao-data/lead-portfolio/"
 UPSTREAM = "https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/"
+HISTORY_PAGE_SIZE = 50
+HISTORY_PAGE_LIMIT = 20
 
 
 class SourceFailure(Exception):
     pass
 
 
-def source_read(section, portfolio_id):
+def source_read(section, portfolio_id, page=1, size=20):
     deadline = time.monotonic() + 3.8
     for attempt in range(2):
         try:
-            return _source_read(section, portfolio_id, max(0.1, deadline - time.monotonic()))
+            return _source_read(section, portfolio_id, max(0.1, deadline - time.monotonic()), page, size)
         except SourceFailure as error:
             # Binance's transient system-busy response is safe to retry once.
             # Access denials and rate limits are never retried here.
@@ -32,14 +34,14 @@ def source_read(section, portfolio_id):
             time.sleep(0.25)
 
 
-def _source_read(section, portfolio_id, timeout):
+def _source_read(section, portfolio_id, timeout, page=1, size=20):
     url = UPSTREAM + section
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     data = None
     if section == "detail":
         url += "?portfolioId=" + portfolio_id
     else:
-        data = json.dumps({"portfolioId": portfolio_id, "pageNumber": 1, "pageSize": 20}).encode()
+        data = json.dumps({"portfolioId": portfolio_id, "pageNumber": page, "pageSize": size}).encode()
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as response:
             body = response.read(MAX_BYTES + 1)
@@ -54,7 +56,7 @@ def _source_read(section, portfolio_id, timeout):
             if value.get("leadPortfolioId") != portfolio_id:
                 raise SourceFailure("IDENTITY_MISMATCH")
             value = {key: value.get(key) for key in ["leadPortfolioId", "nickname", "status", "positionShow", "lastTradeTime"]}
-        elif (not isinstance(value.get("list"), list) or len(value["list"]) > 20
+        elif (not isinstance(value.get("list"), list) or len(value["list"]) > size
               or any(not isinstance(row, dict) for row in value["list"])):
             raise SourceFailure("INVALID_RECORDS")
         return {"code": "000000", "success": True, "data": value}
@@ -75,16 +77,22 @@ class Records:
         self.clock = clock
         self.entries = {}
 
-    def get(self, section, portfolio_id):
+    def get(self, section, portfolio_id, page=1, size=20):
         if section not in {"detail", "order-history", "position-history"} or portfolio_id not in self.ids:
             raise ValueError("unsupported request")
-        key = (section, portfolio_id)
+        if type(page) is not int or type(size) is not int:
+            raise ValueError("unsupported pagination")
+        standard = (page, size) == (1, 20)
+        history = section == "order-history" and size == HISTORY_PAGE_SIZE and 1 <= page <= HISTORY_PAGE_LIMIT
+        if not standard and not history:
+            raise ValueError("unsupported pagination")
+        key = (section, portfolio_id, page, size)
         previous = self.entries.get(key)
         now = self.clock()
         if previous and now - previous["attempt"] < TTL:
             return previous
         try:
-            data = self.fetch(section, portfolio_id)
+            data = self.fetch(section, portfolio_id) if standard else self.fetch(section, portfolio_id, page, size)
             value = {"data": data, "fetched_at": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat(), "error": None}
         except SourceFailure as error:
             value = {"data": previous["data"] if previous else None, "fetched_at": previous["fetched_at"] if previous else None, "error": str(error)}
@@ -124,6 +132,7 @@ def handler_for(records):
             if not url.path.startswith(PREFIX) or section not in {"detail", "order-history", "position-history"}:
                 return self.reply(404, {"error": "not found"})
             try:
+                page, size = 1, 20
                 if section == "detail":
                     params = urllib.parse.parse_qs(url.query, keep_blank_values=True)
                     if self.command != "GET" or set(params) != {"portfolioId"} or len(params["portfolioId"]) != 1:
@@ -136,12 +145,13 @@ def handler_for(records):
                     if not 1 <= length <= 1024:
                         raise ValueError()
                     body = json.loads(self.rfile.read(length))
-                    if not isinstance(body, dict) or set(body) != {"portfolioId", "pageNumber", "pageSize"} or body["pageNumber"] != 1 or body["pageSize"] != 20:
+                    if not isinstance(body, dict) or set(body) != {"portfolioId", "pageNumber", "pageSize"}:
                         raise ValueError()
                     portfolio_id = body["portfolioId"]
+                    page, size = body["pageNumber"], body["pageSize"]
                 if not isinstance(portfolio_id, str):
                     raise ValueError()
-                result = records.get(section, portfolio_id)
+                result = records.get(section, portfolio_id, page, size)
             except (ValueError, TypeError, KeyError):
                 return self.reply(400, {"error": "unsupported request"})
             if result["data"] is None:

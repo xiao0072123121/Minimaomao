@@ -12,6 +12,9 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   const traderStates = new Map();
   let selectedId = traderSelect.value;
   let snapshot = null;
+  let history = null;
+  let readingHistory = false;
+  const weekMs = 7 * 86400000;
   let pending = false;
   let timer = null;
   let lastCheckedAt = 0;
@@ -205,9 +208,26 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   }
   function showEmpty(count, message) {
     byId('holdings-count').textContent = count;
-    byId('records-count').textContent = count;
     holdingsTable([], null, message);
-    renderTrades([], message);
+  }
+  function renderHistory() {
+    const available = history && history.status !== 'unavailable';
+    const orders = available ? history.rows : snapshot?.orders.rows || [];
+    const now = Date.now();
+    const cutoff = now - weekMs;
+    const action = actionFilter.value;
+    const symbol = filter.value;
+    const trades = tradeActivity(orders).filter(trade => trade.timeMs >= cutoff && trade.timeMs <= now &&
+      (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
+    const state = readingHistory ? '正在补齐' : history?.status === 'stale' ? '保留上次记录'
+      : history?.status === 'partial' || !available && orders.length ? '仅显示已取得的记录'
+      : !available ? '暂未取得记录' : '';
+    const count = byId('records-count');
+    count.textContent = `最近 7 天 · ${trades.length} 笔 · 北京时间${state ? ' · ' + state : ''}`;
+    count.classList.toggle('copy-warning', !readingHistory && !!state);
+    renderTrades(trades, readingHistory ? '正在读取近 7 天的交易记录…'
+      : !available || history.status === 'partial' ? '近 7 天的记录暂未读全'
+      : '最近 7 天内，当前筛选范围暂无交易记录');
   }
   function sectionState(id, data, label) {
     const state = byId(id);
@@ -221,7 +241,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     byId('refresh-state').classList.toggle('copy-warning', warning);
   }
   function remember() {
-    traderStates.set(selectedId, {snapshot, lastCheckedAt, symbol:filter.value, action:actionFilter.value, message:statusMessage, warning:statusWarning});
+    traderStates.set(selectedId, {snapshot, history, lastCheckedAt, symbol:filter.value, action:actionFilter.value, message:statusMessage, warning:statusWarning});
   }
   function updateRegistry(traders) {
     if (!Array.isArray(traders) || traders.length > 16 || !traders.some(trader => trader?.id === selectedId)) return;
@@ -236,12 +256,13 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     byId('trader-description').textContent = `组合 ${selectedId} · 公开操作 · 北京时间 · 每2分钟检查更新`;
     byId('trader-source').href = `https://www.binance.bh/zh-CN/copy-trading/lead-details/${selectedId}?timeRange=30D`;
     if (profile?.nickname) traderSelect.selectedOptions[0].textContent = profile.nickname;
-    const symbols = [...new Set([...(snapshot?.orders.rows || []), ...(snapshot?.positions.rows || [])].map(row => row.symbol))].sort();
+    const symbols = [...new Set([...(snapshot?.orders.rows || []), ...(snapshot?.positions.rows || []),
+      ...(history?.rows || [])].map(row => row.symbol))].sort();
     filter.replaceChildren(new Option('全部品种', ''), ...symbols.map(value => new Option(value, value)));
     if (symbols.includes(symbol)) filter.value = symbol;
-    filter.disabled = !snapshot;
+    filter.disabled = !snapshot && !history;
     actionFilter.value = action;
-    actionFilter.disabled = !snapshot;
+    actionFilter.disabled = !snapshot && !history;
     if (!snapshot) {
       byId('position-visibility').textContent = '等待读取这位带单员的持仓公开状态。';
       for (const section of ['orders', 'positions']) {
@@ -249,6 +270,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
         byId(section + '-state').classList.remove('copy-warning');
       }
       showEmpty('等待读取', '等待读取当前带单员记录');
+      renderHistory();
       return;
     }
     byId('position-visibility').textContent = profile?.positionShow === false && snapshot.profile.status === 'ok'
@@ -257,17 +279,15 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     render();
   }
   function render() {
+    renderHistory();
     if (!snapshot) return;
     const symbol = filter.value;
     const holdings = reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open' && (!symbol || row.symbol === symbol));
     const orderUnavailable = snapshot.orders.status === 'unavailable';
     const holdingsUnavailable = orderUnavailable && snapshot.positions.status === 'unavailable';
-    const action = actionFilter.value;
-    const trades = tradeActivity(snapshot.orders.rows).filter(trade => (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
     const estimatedCount = holdings.filter(row => row.estimated).length;
     byId('holdings-count').textContent = holdingsUnavailable ? '持仓数据暂不可用'
       : `公开确认 ${holdings.length - estimatedCount} · 推算 ${estimatedCount}`;
-    byId('records-count').textContent = orderUnavailable ? '交易记录暂不可用' : `${trades.length} 笔 · 北京时间`;
     const operationText = operation => `${operation.action}\n${operation.time || '时间待确认'}\n价格 ${number(operation.price)} · 数量 ${number(operation.quantity)}`;
     const activity = row => {
       const reduced = row.closed_quantity > 0;
@@ -312,11 +332,28 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     ], holdingsUnavailable
       ? '持仓数据暂不可用，等待刷新'
       : symbol ? '当前品种暂无可显示的持仓' : '暂无可显示的持仓');
-    renderTrades(trades, orderUnavailable
-      ? '公开记录暂不可用，等待刷新'
-      : '当前筛选范围暂无交易记录');
     sectionState('orders-state', snapshot.orders, '操作记录');
     sectionState('positions-state', snapshot.positions, '仓位记录');
+  }
+  async function refreshHistory(portfolioId, sequence, signal) {
+    readingHistory = true;
+    renderHistory();
+    try {
+      const response = await fetch('./api/copy-trading/trades?portfolio_id=' + encodeURIComponent(portfolioId), {cache:'no-store', signal});
+      if (!response.ok) throw new Error('读取失败');
+      const data = await response.json();
+      if (sequence !== requestSequence) return;
+      if (data.portfolio_id !== portfolioId || !Array.isArray(data.rows) || data.status === 'unavailable') throw new Error('历史记录暂不可用');
+      history = data;
+    } catch (_) {
+      if (sequence !== requestSequence) return;
+      if (history?.status === 'ok') history = {...history, status:'stale'};
+    } finally {
+      if (sequence === requestSequence) {
+        readingHistory = false;
+        present();
+      }
+    }
   }
   async function refresh() {
     if (pending || !active()) return;
@@ -326,8 +363,9 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     const sequence = ++requestSequence;
     const controller = new AbortController();
     requestController = controller;
-    const timeout = setTimeout(() => controller.abort(), 22000);
+    const timeout = setTimeout(() => controller.abort(), 27000);
     byId('refresh-state').textContent = '正在检查最新记录…';
+    const weekRequest = refreshHistory(portfolioId, sequence, controller.signal);
     try {
       const response = await fetch('./api/copy-trading?portfolio_id=' + encodeURIComponent(portfolioId), {cache: 'no-store', signal: controller.signal});
       if (!response.ok) throw new Error('读取失败');
@@ -356,6 +394,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
         showEmpty('尚未取得数据', '暂时无法读取记录');
       }
     } finally {
+      await weekRequest;
       clearTimeout(timeout);
       if (sequence !== requestSequence || portfolioId !== selectedId) return;
       requestController = null;
@@ -377,6 +416,8 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     selectedId = traderSelect.value;
     const saved = traderStates.get(selectedId);
     snapshot = saved?.snapshot || null;
+    history = saved?.history || null;
+    readingHistory = false;
     lastCheckedAt = saved?.lastCheckedAt || 0;
     present(saved?.symbol || '', saved?.action || '');
     setStatus(saved?.message || '等待读取这位带单员的记录', saved?.warning || false);

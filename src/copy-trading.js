@@ -9,9 +9,13 @@ export const TRADERS = Object.freeze([
   {id:'5108371059752839168',name:'鎏渊'},
 ]);
 export const REFRESH_SECONDS = 120;
+export const COPY_TRADES_PATH = '/api/copy-trading/trades';
 const PREFIX = 'https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/';
 const MAX_BYTES = 128 * 1024;
 const PAGE_SIZE = 20;
+const HISTORY_PAGE_SIZE = 50;
+const HISTORY_PAGE_LIMIT = 20;
+const WEEK_MS = 7 * 86400000;
 const entries = new Map();
 const pending = new Map();
 const beijing = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
@@ -78,7 +82,7 @@ export async function readBoundedJson(response, maxBytes = MAX_BYTES) {
   catch (_) { throw new SourceError('INVALID_JSON','数据源返回了非 JSON 响应'); }
 }
 
-async function fetchSection(section,fetcher,portfolioId,prefix) {
+async function fetchSection(section,fetcher,portfolioId,prefix,page = 1,size = PAGE_SIZE) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(),5000);
   try {
@@ -87,7 +91,7 @@ async function fetchSection(section,fetcher,portfolioId,prefix) {
     if (section === 'detail') url += '?portfolioId=' + portfolioId;
     else {
       options.method = 'POST';
-      options.body = JSON.stringify({portfolioId,pageNumber:1,pageSize:PAGE_SIZE});
+      options.body = JSON.stringify({portfolioId,pageNumber:page,pageSize:size});
     }
     const response = await fetcher(url,options);
     const result = await readBoundedJson(response);
@@ -98,7 +102,7 @@ async function fetchSection(section,fetcher,portfolioId,prefix) {
       if (data.leadPortfolioId !== portfolioId) throw new SourceError('IDENTITY_MISMATCH','带单组合身份不匹配');
       normalized = {nickname:data.nickname,status:data.status,positionShow:data.positionShow,lastTradeTime:data.lastTradeTime};
     } else {
-      if (!Array.isArray(data.list) || data.list.length > PAGE_SIZE || data.list.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new SourceError('INVALID_RECORDS','币安记录结构异常');
+      if (!Array.isArray(data.list) || data.list.length > size || data.list.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new SourceError('INVALID_RECORDS','币安记录结构异常');
       normalized = {list:data.list,total:data.total};
     }
     const fetchedAt = response.headers.get('X-Source-Fetched-At');
@@ -113,9 +117,10 @@ async function fetchSection(section,fetcher,portfolioId,prefix) {
 }
 
 export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve,ms)), memory = entries, inflight = pending} = {}) {
-  async function load(section,portfolioId,origin,context) {
-    const cacheId = `${prefix}:${portfolioId}:${section}`;
-    const key = new Request(`${origin}/__lead_records_v2/${encodeURIComponent(prefix)}/${portfolioId}/${section}`);
+  async function load(section,portfolioId,origin,context,historyPage) {
+    const scope = historyPage ? `${section}/trades/${historyPage}` : section;
+    const cacheId = `${prefix}:${portfolioId}:${scope}`;
+    const key = new Request(`${origin}/__lead_records_v2/${encodeURIComponent(prefix)}/${portfolioId}/${scope}`);
     let previous = memory.get(cacheId);
     if (!previous && cache) {
       try {
@@ -134,7 +139,7 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
     const task = (async () => {
       let result;
       try {
-        const source = await fetchSection(section,fetcher,portfolioId,prefix);
+        const source = await fetchSection(section,fetcher,portfolioId,prefix,historyPage || 1,historyPage ? HISTORY_PAGE_SIZE : PAGE_SIZE);
         result = {data:source.data,fetched_at:source.fetched_at || new Date(now()).toISOString(),error:source.stale ? '采集暂时失败，保留上次成功记录' : null,diagnostic:source.stale ? {code:'SOURCE_STALE',upstream_host:new URL(prefix).hostname} : null};
       } catch (error) {
         result = {data:previous?.data ?? null,fetched_at:previous?.fetched_at ?? null,error:error.message,diagnostic:{...error.diagnostic,upstream_host:new URL(prefix).hostname}};
@@ -150,11 +155,59 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
     inflight.set(cacheId,task);
     try { return await task; } finally { inflight.delete(cacheId); }
   }
+
+  async function weeklyTrades(portfolioId, origin, context) {
+    const checked = now();
+    const cutoff = checked - WEEK_MS;
+    const rows = [];
+    const seen = new Set();
+    let oldest = Infinity;
+    let fetchedAt = null;
+    let warning = null;
+    let complete = false;
+    let descending = true;
+    for (let page = 1; page <= HISTORY_PAGE_LIMIT; page++) {
+      if (page > 1) {
+        if (now() - checked >= 17000) break;
+        const cached = memory.get(`${prefix}:${portfolioId}:order-history/trades/${page}`);
+        if (!cached || now() - cached.attempt >= REFRESH_SECONDS * 1000) await wait(1200);
+      }
+      const saved = await load('order-history',portfolioId,origin,context,page);
+      if (saved.error) warning = saved.error;
+      if (!saved.data) break;
+      if (!fetchedAt || Date.parse(saved.fetched_at) < Date.parse(fetchedAt)) fetchedAt = saved.fetched_at;
+      const keys = [];
+      for (const raw of saved.data.list) {
+        const order = normalizeOrder(raw);
+        const time = order.updated_ms || order.time_ms;
+        if (!Number.isFinite(time) || time <= 0) continue;
+        if (time > oldest) descending = false;
+        oldest = Math.min(time, oldest);
+        if (time < cutoff || time > checked || !(order.quantity > 0)) continue;
+        const key = JSON.stringify([order.symbol,order.side,order.position_side,order.time_ms,order.updated_ms,order.price,order.quantity]);
+        if (!seen.has(key)) rows.push(order);
+        keys.push(key);
+      }
+      // A trade may move to the following page if newer orders arrive mid-read.
+      keys.forEach(key => seen.add(key));
+      if ((descending && oldest < cutoff) || saved.data.list.length < HISTORY_PAGE_SIZE ||
+          (Number.isSafeInteger(saved.data.total) && page * HISTORY_PAGE_SIZE >= saved.data.total)) {
+        complete = true;
+        break;
+      }
+    }
+    rows.sort((a,b) => (b.updated_ms || b.time_ms) - (a.updated_ms || a.time_ms));
+    return {portfolio_id:portfolioId, status:complete ? warning ? 'stale' : 'ok' : fetchedAt ? 'partial' : 'unavailable',
+      fetched_at:fetchedAt, rows, window_start:cutoff, checked_at:checked,
+      error:warning || (complete ? null : '暂未读完近 7 天的记录')};
+  }
+
   return async function snapshot(request,context) {
     const url = new URL(request.url);
     if (request.method !== 'GET') return {error:'仅支持GET请求',http_status:405};
     const portfolioId = url.searchParams.get('portfolio_id') || PORTFOLIO_ID;
     if ([...url.searchParams.keys()].some(key => key !== 'portfolio_id') || url.searchParams.getAll('portfolio_id').length > 1 || !TRADERS.some(trader => trader.id === portfolioId)) return {error:'尚未配置这个带单组合',http_status:400};
+    if (url.pathname === COPY_TRADES_PATH) return weeklyTrades(portfolioId,url.origin,context);
     const result = {portfolio_id:portfolioId,traders:TRADERS,source:'Binance 公开带单记录',source_url:`https://www.binance.bh/zh-CN/copy-trading/lead-details/${portfolioId}`,timezone:'Asia/Shanghai',refresh_seconds:REFRESH_SECONDS,checked_at:new Date(now()).toISOString()};
     let first = true;
     for (const [name,section,normalize] of [['orders','order-history',normalizeOrder],['positions','position-history',normalizePosition],['profile','detail',null]]) {
