@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-copy-holdings-type"
+    "X-App-Version": "20261204-lead-500827"
   };
 }
 
