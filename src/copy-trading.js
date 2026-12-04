@@ -38,6 +38,7 @@ export function normalizeOrder(row) {
     || ({BUY:'买入（开平待确认）',SELL:'卖出（开平待确认）'}[side]) || '方向待确认';
   return {symbol:String(row.symbol || '—'),side,position_side:position,action,
     time:timestamp(row.orderTime),time_ms:number(row.orderTime),updated_at:timestamp(row.orderUpdateTime),
+    updated_ms:number(row.orderUpdateTime),
     price:number(row.avgPrice),quantity:number(row.executedQty),base_asset:row.baseAsset,quote_asset:row.quoteAsset};
 }
 

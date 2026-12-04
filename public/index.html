@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Binance行情分析</title>
-  <link rel="stylesheet" href="paper-trading.css?v=20261204-copy-sections">
+  <link rel="stylesheet" href="paper-trading.css?v=20261204-trade-list">
 </head>
 <body class="monitor-active">
   <div class="app-shell">
@@ -170,9 +170,9 @@
         <section class="panel section-panel" aria-labelledby="copy-records-title">
           <div class="section-toolbar">
             <div><h2 id="copy-records-title">最新交易记录</h2><p id="copy-records-count">等待读取</p></div>
-            <div class="toolbar-actions"><label class="copy-filter">交易状态 <select id="copy-status-filter"><option value="">全部状态</option><option value="closed">已平仓</option><option value="unknown">待确认</option></select></label></div>
+            <div class="toolbar-actions"><label class="copy-filter">操作 <select id="copy-action-filter"><option value="">全部操作</option><option value="open">开仓 / 加仓</option><option value="close">平仓 / 减仓</option><option value="unknown">开平待确认</option></select></label></div>
           </div>
-          <div class="table-wrap"><table class="data-table copy-records-table"><thead><tr><th>品种 / 方向</th><th>状态</th><th>开仓时间（北京时间）</th><th>开仓均价</th><th>开仓数量</th><th>平仓时间（北京时间）</th><th>平仓均价</th><th>已平数量</th><th>最新操作</th></tr></thead><tbody id="copy-records-body"><tr class="empty-row"><td colspan="9">等待读取交易记录</td></tr></tbody></table></div>
+          <div id="copy-trades" class="copy-trades"><p class="copy-trade-empty">等待读取交易记录</p></div>
         </section>
         <p class="copy-footnote">推算使用最近20条公开操作和20条仓位记录，可能缺少更早的开仓或减仓。加仓按数量加权更新成本均价，减仓保留剩余仓位的成本均价。资料不足的数字以“—”显示。</p>
       </section>
@@ -293,6 +293,6 @@
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>
-  <script type="module" src="copy-trading.js?v=20261204-holdings"></script>
+  <script type="module" src="copy-trading.js?v=20261204-trade-list"></script>
 </body>
 </html>

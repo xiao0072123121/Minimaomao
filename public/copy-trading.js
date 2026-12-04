@@ -1,4 +1,4 @@
-import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-records.js?v=20261204-holdings';
+import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-trade-list';
 
 (() => {
   'use strict';
@@ -7,7 +7,7 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
   const byId = id => root.querySelector('#copy-' + id);
   const button = byId('refresh');
   const filter = byId('symbol-filter');
-  const statusFilter = byId('status-filter');
+  const actionFilter = byId('action-filter');
   const traderSelect = byId('trader-select');
   const traderStates = new Map();
   let selectedId = traderSelect.value;
@@ -36,8 +36,8 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     td.className = className;
     row.append(td);
   }
-  function table(id, rows, values, message) {
-    const body = byId(id);
+  function holdingsTable(rows, values, message) {
+    const body = byId('holdings-body');
     const fragment = document.createDocumentFragment();
     for (const item of rows) {
       const row = document.createElement('tr');
@@ -55,11 +55,76 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     }
     body.replaceChildren(fragment);
   }
-  function showEmpty(count, message) {
-    for (const section of ['holdings', 'records']) {
-      byId(section + '-count').textContent = count;
-      table(section + '-body', [], null, message);
+  function renderTrades(trades, message) {
+    const container = byId('trades');
+    if (!trades.length) {
+      const empty = document.createElement('p');
+      empty.className = 'copy-trade-empty';
+      empty.textContent = message;
+      container.replaceChildren(empty);
+      return;
     }
+    const dates = new Map();
+    const fragment = document.createDocumentFragment();
+    const withUnit = (value, unit) => unit && value !== '—' ? `${value} ${unit}` : value;
+    for (const trade of trades) {
+      const date = trade.time?.slice(0, 10) || '时间待确认';
+      if (!dates.has(date)) {
+        const heading = document.createElement('h3');
+        heading.className = 'copy-trade-date';
+        heading.textContent = date;
+        const list = document.createElement('ul');
+        list.className = 'copy-trade-list';
+        list.setAttribute('aria-label', date);
+        dates.set(date, list);
+        fragment.append(heading, list);
+      }
+      const item = document.createElement('li');
+      item.className = 'copy-trade';
+      item.dataset.symbol = trade.symbol;
+      item.dataset.action = trade.kind;
+      const summary = document.createElement('div');
+      summary.className = 'copy-trade-summary';
+      const time = document.createElement('time');
+      if (trade.time) time.dateTime = trade.time.replace(' ', 'T') + '+08:00';
+      time.textContent = trade.time?.slice(11) || '时间待确认';
+      const action = document.createElement('span');
+      action.className = 'copy-trade-action';
+      action.dataset.side = trade.side || '';
+      action.textContent = trade.action;
+      const contract = document.createElement('strong');
+      const perpetual = trade.base_asset && trade.quote_asset && trade.symbol === trade.base_asset + trade.quote_asset;
+      contract.textContent = trade.symbol === '—' ? '合约待确认' : `${trade.symbol} ${perpetual ? '永续合约' : '合约'}`;
+      summary.append(time, action, contract);
+
+      const stats = document.createElement('dl');
+      stats.className = 'copy-trade-stats';
+      const value = Number.isFinite(trade.value) && trade.value >= .005
+        ? trade.value.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})
+        : number(trade.value);
+      for (const [label, data] of [
+        ['成交均价', withUnit(number(trade.price > 0 ? trade.price : null), trade.quote_asset)],
+        ['成交数量', withUnit(number(trade.quantity), trade.base_asset)],
+        ['总价值', withUnit(value, trade.quote_asset)],
+      ]) {
+        const stat = document.createElement('div');
+        const term = document.createElement('dt');
+        term.textContent = label;
+        const amount = document.createElement('dd');
+        amount.textContent = data;
+        stat.append(term, amount);
+        stats.append(stat);
+      }
+      item.append(summary, stats);
+      dates.get(date).append(item);
+    }
+    container.replaceChildren(fragment);
+  }
+  function showEmpty(count, message) {
+    byId('holdings-count').textContent = count;
+    byId('records-count').textContent = count;
+    holdingsTable([], null, message);
+    renderTrades([], message);
   }
   function sectionState(id, data, label) {
     const state = byId(id);
@@ -73,7 +138,7 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     byId('refresh-state').classList.toggle('copy-warning', warning);
   }
   function remember() {
-    traderStates.set(selectedId, {snapshot, lastCheckedAt, symbol:filter.value, state:statusFilter.value, message:statusMessage, warning:statusWarning});
+    traderStates.set(selectedId, {snapshot, lastCheckedAt, symbol:filter.value, action:actionFilter.value, message:statusMessage, warning:statusWarning});
   }
   function updateRegistry(traders) {
     if (!Array.isArray(traders) || traders.length > 16 || !traders.some(trader => trader?.id === selectedId)) return;
@@ -81,7 +146,7 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     traderSelect.replaceChildren(...traders.map(trader => new Option(trader.name, trader.id)));
     traderSelect.value = selectedId;
   }
-  function present(symbol = filter.value, state = statusFilter.value) {
+  function present(symbol = filter.value, action = actionFilter.value) {
     const profile = snapshot?.profile.data;
     const name = profile?.nickname || traderSelect.selectedOptions[0]?.textContent || selectedId;
     byId('trader-name').textContent = name;
@@ -92,8 +157,8 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     filter.replaceChildren(new Option('全部品种', ''), ...symbols.map(value => new Option(value, value)));
     if (symbols.includes(symbol)) filter.value = symbol;
     filter.disabled = !snapshot;
-    statusFilter.value = state;
-    statusFilter.disabled = !snapshot;
+    actionFilter.value = action;
+    actionFilter.disabled = !snapshot;
     if (!snapshot) {
       byId('position-visibility').textContent = '等待读取这位带单员的持仓公开状态。';
       for (const section of ['orders', 'positions']) {
@@ -111,26 +176,18 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
   function render() {
     if (!snapshot) return;
     const symbol = filter.value;
-    const records = reconstructHoldings(mergeRecords(snapshot)).filter(row => !symbol || row.symbol === symbol);
-    const holdings = records.filter(row => row.state === 'open');
-    const history = records.filter(row => row.state !== 'open');
-    const status = statusFilter.value;
-    const trades = status ? history.filter(row => row.state === status) : history;
-    const closedCount = history.filter(row => row.state === 'closed').length;
-    const historyUnavailable = snapshot.orders.status === 'unavailable' && snapshot.positions.status === 'unavailable';
+    const holdings = reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open' && (!symbol || row.symbol === symbol));
+    const orderUnavailable = snapshot.orders.status === 'unavailable';
+    const holdingsUnavailable = orderUnavailable && snapshot.positions.status === 'unavailable';
+    const action = actionFilter.value;
+    const trades = tradeActivity(snapshot.orders.rows).filter(trade => (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
     const estimatedCount = holdings.filter(row => row.estimated).length;
-    byId('holdings-count').textContent = historyUnavailable ? '持仓数据暂不可用'
+    byId('holdings-count').textContent = holdingsUnavailable ? '持仓数据暂不可用'
       : `公开确认 ${holdings.length - estimatedCount} · 推算 ${estimatedCount}`;
-    byId('records-count').textContent = historyUnavailable ? '交易记录暂不可用'
-      : `已平仓 ${closedCount} · 待确认 ${history.length - closedCount} · 显示 ${trades.length} 条`;
+    byId('records-count').textContent = orderUnavailable ? '交易记录暂不可用' : `${trades.length} 笔 · 北京时间`;
     const operationText = operation => `${operation.action}\n${operation.time || '时间待确认'}\n价格 ${number(operation.price)} · 数量 ${number(operation.quantity)}`;
     const activity = row => {
       if (!row.latest_operation) return '最近操作页未覆盖';
-      if (row.operation_count === 1 && row.record_kind === 'operation') {
-        const values = recordColumns(row);
-        // One-way/unknown operations cannot be placed in open/close columns.
-        return !values.entry_is_fill && !values.close_is_fill ? operationText(row.latest_operation) : row.latest_operation.action;
-      }
       const details = document.createElement('details');
       const summary = document.createElement('summary');
       summary.textContent = `${row.latest_operation.action}\n${row.operation_count > 1 ? '共 ' + row.operation_count + ' 笔操作，点击展开' : '查看成交明细'}`;
@@ -152,26 +209,19 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
       label.append(note);
       return label;
     };
-    const columns = row => {
-      const values = recordColumns(row);
-      const open = row.state === 'open';
-      const openingHint = values.entry_is_fill ? '本次开/加仓成交' : row.record_kind === 'estimate' ? '首笔可见开仓' : '';
-      return [
+    holdingsTable(holdings, row => [
         [`${row.symbol} / ${row.direction}`, row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
-        [row.status + (row.partial_closed ? '\n已部分平仓' : ''), 'copy-status-' + row.state],
-        [annotated(values.opened_at, openingHint)],
-        [number(values.entry_price)],
-        [annotated(number(open ? row.remaining_quantity : values.entry_quantity), open && row.remaining_quantity != null && !row.estimated ? '按成交推算' : '')],
-        ...(open ? [] : [[annotated(values.closed_at, values.close_is_fill ? '本次平/减仓成交' : '')]]),
-        [number(values.close_price)],
-        [number(values.closed_quantity)],
+        [row.status + (row.partial_closed ? '\n已部分平仓' : ''), 'copy-status-open'],
+        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : '')],
+        [number(row.entry_price)],
+        [annotated(number(row.remaining_quantity), row.remaining_quantity != null && !row.estimated ? '按成交推算' : '')],
+        [number(row.close_price)],
+        [number(row.closed_quantity)],
         [activity(row), 'copy-activity'],
-      ];
-    };
-    table('holdings-body', holdings, columns, historyUnavailable
+    ], holdingsUnavailable
       ? '持仓数据暂不可用，等待刷新'
       : symbol ? '当前品种暂无可显示的持仓' : '暂无可显示的持仓');
-    table('records-body', trades, columns, historyUnavailable
+    renderTrades(trades, orderUnavailable
       ? '公开记录暂不可用，等待刷新'
       : '当前筛选范围暂无交易记录');
     sectionState('orders-state', snapshot.orders, '操作记录');
@@ -226,7 +276,7 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     }
   }
   filter.addEventListener('change', () => { render(); remember(); });
-  statusFilter.addEventListener('change', () => { render(); remember(); });
+  actionFilter.addEventListener('change', () => { render(); remember(); });
   traderSelect.addEventListener('change', () => {
     remember();
     requestController?.abort();
@@ -237,7 +287,7 @@ import {mergeRecords,reconstructHoldings,recordColumns} from './copy-trading-rec
     const saved = traderStates.get(selectedId);
     snapshot = saved?.snapshot || null;
     lastCheckedAt = saved?.lastCheckedAt || 0;
-    present(saved?.symbol || '', saved?.state || '');
+    present(saved?.symbol || '', saved?.action || '');
     setStatus(saved?.message || '等待读取这位带单员的记录', saved?.warning || false);
     activate();
   });

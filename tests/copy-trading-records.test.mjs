@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mergeRecords,reconstructHoldings,recordColumns} from '../public/copy-trading-records.js';
+import {mergeRecords,reconstructHoldings,recordColumns,tradeActivity} from '../public/copy-trading-records.js';
 import {normalizeOrder,normalizePosition} from '../src/copy-trading.js';
 
 const start = Date.parse('2026-11-26T01:00:00Z');
@@ -113,4 +113,14 @@ const uncertain = position('uncertain','Long','unexpected',start,null,start+1000
 assert.equal(project([uncertain], [buy(0,100,3)])[0].status,'推算持仓');
 assert.equal(project([uncertain], [buy(1000,100,3),sell(2000,120,2)])[0].remaining_quantity,1);
 assert.equal(project([uncertain], [buy(0,100,3), sell(1000,120,3)])[0].status,'推算已平仓');
+
+const lateFill = normalizeOrder({symbol:'ANTUSDT', baseAsset:'ANT', quoteAsset:'USDT', side:'SELL',
+  positionSide:'SHORT', orderTime:start, orderUpdateTime:start+3000, avgPrice:111.0505026, executedQty:450.24});
+const activity = tradeActivity([buy(1000,100,1), lateFill, sell(2000,110,1), buy(9000,100,0), order('BUY','BOTH',start)]);
+assert.deepEqual(activity.map(row => row.kind),['open','close','open','unknown']);
+assert.deepEqual(activity.map(row => row.action),['开空','平多','开多','买入（开平待确认）']);
+assert.equal(activity[0].time,lateFill.updated_at);
+assert.equal(activity[0].value.toFixed(2),'49999.38','use the source precision when calculating total value');
+assert.equal(activity[1].time,sell(2000,110,1).time);
+assert.equal(tradeActivity([buy(0,null,1)])[0].value,null);
 console.log('copy records: weighted averages, reductions, full closes, reopens, hedge isolation, official boundaries and incomplete histories passed');

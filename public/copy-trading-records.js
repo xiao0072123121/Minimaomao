@@ -13,6 +13,19 @@ function orderEffect(order) {
   return undefined;
 }
 
+export function tradeActivity(orders) {
+  return orders.filter(order => Number.isFinite(order.quantity) && order.quantity > 0).map(order => {
+    const effect = orderEffect(order);
+    const direction = order.position_side === 'LONG' ? '多' : '空';
+    const kind = effect === 1 ? 'open' : effect === -1 ? 'close' : 'unknown';
+    const action = effect ? (effect === 1 ? '开' : '平') + direction : order.action || '方向待确认';
+    const time = order.updated_at || order.time;
+    const timeMs = ms(order.updated_ms, order.updated_at) ?? ms(order.time_ms, order.time) ?? 0;
+    const value = Number.isFinite(order.price) && order.price > 0 ? order.price * order.quantity : null;
+    return {...order, kind, action, time, timeMs, value};
+  }).sort((a, b) => b.timeMs - a.timeMs);
+}
+
 // Fill the horizontal columns without relabelling a single addition/reduction
 // as a verified cycle opening/closure or replacing a position average.
 export function recordColumns(row) {
