@@ -308,29 +308,38 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     const symbol = filter.value;
     const positions = snapshot.current_positions;
     const hidden = positions.status === 'hidden';
-    const estimates = hidden && snapshot.orders.status === 'ok' && snapshot.positions?.status === 'ok'
-      ? reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open' && row.remaining_quantity > 0)
+    const canCheckHoldings = snapshot.orders.status === 'ok' && snapshot.positions?.status === 'ok';
+    const estimates = hidden && canCheckHoldings
+      ? reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open')
       : [];
     const holdings = (hidden ? estimates : positions.rows).filter(row => !symbol || row.symbol === symbol);
     const holdingStatus = {ok:`币安公开持仓 ${holdings.length} 条`,
-      hidden:holdings.length ? `带单员未公开持仓 · 根据近期成交估算 ${holdings.length} 条` : '带单员未公开持仓',
+      hidden:canCheckHoldings ? `带单员未公开持仓 · 按公开记录核对 ${holdings.length} 条` : '带单员未公开持仓 · 核对所需记录暂不可用',
       unavailable:'公开持仓暂不可用'};
     byId('holdings-count').textContent = holdingStatus[positions.status];
     byId('holdings-pnl-title').textContent = hidden ? '预估盈亏' : '未实现盈亏';
     byId('holdings-note').textContent = hidden
-      ? '当前价格取币安最新成交价。持仓估算仅依据近期公开记录，可能遗漏更早的成交。'
+      ? '持仓根据近期成交与仓位历史核对。加仓按数量加权计算均价，减仓扣减数量。记录不足时，无法核对的数值显示“—”。'
       : '持仓和未实现盈亏取自币安公开仓位。当前价格取币安最新成交价，每 15 秒检查。币安未提供的字段显示“—”。';
     const activity = row => {
       const side = row.direction === '多' ? 'LONG' : 'SHORT';
-      const operation = row.latest_operation || recent.find(order => order.symbol === row.symbol &&
+      const operation = hidden ? row.latest_operation : recent.find(order => order.symbol === row.symbol &&
         (order.position_side === side || order.position_side === 'BOTH'));
-      if (!operation) return '—';
+      const hasReduction = hidden && row.closed_quantity > 0;
+      if (!operation && !hasReduction) return '—';
       const details = document.createElement('details');
       const summary = document.createElement('summary');
-      const operations = row.operations?.length ? row.operations : [operation];
-      summary.textContent = operations.length > 1 ? `${operation.action}\n共 ${operations.length} 笔操作，点击展开` : operation.action;
-      if (operation.evidence) summary.title = operation.evidence;
+      const operations = row.operations ?? (operation ? [operation] : []);
+      summary.textContent = operation
+        ? operations.length > 1 ? `${operation.action}\n共 ${operations.length} 笔操作，点击展开` : operation.action
+        : '查看已平部分';
+      if (operation?.evidence) summary.title = operation.evidence;
       details.append(summary);
+      if (hasReduction) {
+        const closed = document.createElement('p');
+        closed.textContent = `已平数量 ${number(row.closed_quantity)} · 已平部分均价 ${number(row.close_price)}`;
+        details.append(closed);
+      }
       for (const fill of operations) {
         const item = document.createElement('p');
         item.textContent = `${fill.action} · ${fill.time || '时间待确认'}\n价格 ${number(fill.price)} · 数量 ${number(fill.quantity)}`;
@@ -354,9 +363,11 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
         [activity(row), 'copy-activity'],
       ];
     }, positions.status === 'ok' ? (symbol ? '当前品种暂无公开持仓' : '币安当前公开持仓为空')
-      : holdingStatus[positions.status]);
+      : hidden && canCheckHoldings ? '近期公开记录中暂无可核对的持仓' : holdingStatus[positions.status]);
     sectionState('orders-state', snapshot.orders, '操作记录');
-    sectionState('positions-state', positions, '公开持仓');
+    if (hidden && snapshot.positions) {
+      sectionState('positions-state', snapshot.positions, '仓位历史');
+    } else sectionState('positions-state', positions, '公开持仓');
   }
   async function refreshHistory(portfolioId, sequence, signal) {
     readingHistory = true;
@@ -412,7 +423,8 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       snapshot = data;
       updateRegistry(data.traders);
       present();
-      const healthy = data.orders.status === 'ok' && data.profile.status === 'ok' && data.current_positions.status !== 'unavailable';
+      const healthy = data.orders.status === 'ok' && data.profile.status === 'ok' && data.current_positions.status !== 'unavailable' &&
+        (data.current_positions.status !== 'hidden' || data.positions?.status === 'ok');
       setStatus(healthy ? '记录已读取 · 每2分钟检查更新，币安可能延迟发布' : '部分数据暂不可用或已过期，请查看各列表的获取时间', !healthy);
     } catch (_) {
       if (sequence !== requestSequence || portfolioId !== selectedId) return;
