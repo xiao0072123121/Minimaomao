@@ -123,4 +123,31 @@ assert.equal(activity[0].time,lateFill.updated_at);
 assert.equal(activity[0].value.toFixed(2),'49999.38','use the source precision when calculating total value');
 assert.equal(activity[1].time,sell(2000,110,1).time);
 assert.equal(tradeActivity([buy(0,null,1)])[0].value,null);
+
+const oneWay = (symbol,side,offset,qty,pnl=0) => normalizeOrder({
+  symbol,side,positionSide:'BOTH',orderTime:start+offset,orderUpdateTime:start+offset,
+  avgPrice:100,executedQty:qty,totalPnl:pnl
+});
+const zec = [oneWay('ZECUSDT','SELL',4000,82.761),oneWay('ZECUSDT','SELL',3000,79.798)];
+const btc = [oneWay('BTCUSDT','BUY',2000,5.746),oneWay('BTCUSDT','BUY',1000,5.76)];
+const tqqq = oneWay('TQQQUSDT','SELL',5000,2203.16,3740.91366454);
+const closeShort = oneWay('ETHUSDT','BUY',6000,2,-1);
+const flatPnl = oneWay('SOLUSDT','SELL',7000,2);
+const unknown = oneWay('XAUUSDT','BUY',8000,1);
+const sol = {...position('sol','Long','All Closed',start,start+7001,start+7001),symbol:'SOLUSDT'};
+const tqqqPosition = {...position('tqqq','Long','Partially Closed',start,null,start+5000),symbol:'TQQQUSDT'};
+const currentPositions = {status:'ok',fetched_at:new Date(start+9000).toISOString(),rows:[
+  {symbol:'ZECUSDT',direction:'空',position_side:'BOTH',remaining_quantity:162.559},
+  {symbol:'BTCUSDT',direction:'多',position_side:'BOTH',remaining_quantity:11.506},
+]};
+const oneWayActivity = tradeActivity([...btc,...zec,tqqq,closeShort,flatPnl,unknown],
+  {positions:[sol,tqqqPosition],currentPositions});
+assert.deepEqual(oneWayActivity.map(row => row.action),
+  ['买入（开平待确认）','平多','平空','平多','开空','开空','开多','开多']);
+assert.equal(oneWayActivity[1].evidence,'币安仓位历史','zero-profit closing can be identified from position records');
+assert.equal(oneWayActivity[3].evidence,'币安仓位历史');
+assert.equal(tradeActivity(zec.slice(0,1),{currentPositions})[0].kind,'unknown','an incomplete series cannot establish an opening');
+assert(tradeActivity(zec,{currentPositions:{...currentPositions,fetched_at:new Date(start+3500).toISOString()}})
+  .every(row => row.kind === 'unknown'),'do not use a snapshot that predates the latest trade');
+assert.equal(tradeActivity([unknown],{positions:[{...sol,symbol:unknown.symbol}]})[0].kind,'unknown','ignore already closed intervals');
 console.log('copy records: weighted averages, reductions, full closes, reopens, hedge isolation, official boundaries and incomplete histories passed');

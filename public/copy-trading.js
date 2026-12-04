@@ -1,4 +1,4 @@
-import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-holding-last-price';
+import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-copy-trade-actions';
 
 (() => {
   'use strict';
@@ -184,6 +184,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       action.className = 'copy-trade-action';
       action.dataset.side = trade.side || '';
       action.textContent = trade.action;
+      if (trade.evidence) action.title = trade.evidence;
       const contract = document.createElement('strong');
       const perpetual = trade.base_asset && trade.quote_asset && trade.symbol === trade.base_asset + trade.quote_asset;
       contract.textContent = trade.symbol === '—' ? '合约待确认' : `${trade.symbol} ${perpetual ? '永续合约' : '合约'}`;
@@ -223,7 +224,11 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     const cutoff = now - weekMs;
     const action = actionFilter.value;
     const symbol = filter.value;
-    const trades = tradeActivity(orders).filter(trade => trade.timeMs >= cutoff && trade.timeMs <= now &&
+    const activity = tradeActivity(orders, {
+      positions:snapshot?.positions?.status === 'ok' ? snapshot.positions.rows : [],
+      currentPositions:history?.status === 'ok' ? snapshot?.current_positions : null,
+    });
+    const trades = activity.filter(trade => trade.timeMs >= cutoff && trade.timeMs <= now &&
       (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
     const visible = trades.slice(0, tradeLimit);
     const remaining = trades.length - visible.length;
@@ -242,6 +247,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     renderTrades(visible, readingHistory ? '正在读取近 7 天的交易记录…'
       : !available || history.status === 'partial' ? '近 7 天的记录暂未读全'
       : '最近 7 天内，当前筛选范围暂无交易记录');
+    return activity;
   }
   function sectionState(id, data, label) {
     const state = byId(id);
@@ -297,7 +303,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     render();
   }
   function render() {
-    renderHistory();
+    const recent = renderHistory();
     if (!snapshot) return;
     const symbol = filter.value;
     const positions = snapshot.current_positions;
@@ -316,13 +322,14 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       : '持仓和未实现盈亏取自币安公开仓位。当前价格取币安最新成交价，每 15 秒检查。币安未提供的字段显示“—”。';
     const activity = row => {
       const side = row.direction === '多' ? 'LONG' : 'SHORT';
-      const operation = row.latest_operation || snapshot.orders.rows.find(order => order.symbol === row.symbol &&
+      const operation = row.latest_operation || recent.find(order => order.symbol === row.symbol &&
         (order.position_side === side || order.position_side === 'BOTH'));
       if (!operation) return '—';
       const details = document.createElement('details');
       const summary = document.createElement('summary');
       const operations = row.operations?.length ? row.operations : [operation];
       summary.textContent = operations.length > 1 ? `${operation.action}\n共 ${operations.length} 笔操作，点击展开` : operation.action;
+      if (operation.evidence) summary.title = operation.evidence;
       details.append(summary);
       for (const fill of operations) {
         const item = document.createElement('p');

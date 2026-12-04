@@ -21,17 +21,80 @@ export function estimateUnrealized(row, currentPrice) {
   return Number.isFinite(value) ? {value, quote} : null;
 }
 
-export function tradeActivity(orders) {
-  return orders.filter(order => Number.isFinite(order.quantity) && order.quantity > 0).map(order => {
-    const effect = orderEffect(order);
-    const direction = order.position_side === 'LONG' ? '多' : '空';
-    const kind = effect === 1 ? 'open' : effect === -1 ? 'close' : 'unknown';
-    const action = effect ? (effect === 1 ? '开' : '平') + direction : order.action || '方向待确认';
+function historicalActions(trade, positions) {
+  const started = ms(trade.time_ms, trade.time);
+  const filled = trade.timeMs;
+  const openingDirection = trade.side === 'BUY' ? '多' : '空';
+  const actions = new Set();
+  for (const position of positions) {
+    if (position.symbol !== trade.symbol || !['多', '空'].includes(position.direction)) continue;
+    const opened = position.opened_ms;
+    const ended = position.state === 'closed' ? position.closed_ms : position.state === 'open' ? position.updated_ms : null;
+    if (!(opened > 0 && ended >= opened)) continue;
+    if (started >= opened - 1 && filled <= ended + 1) {
+      if (position.direction === openingDirection && filled < ended - 1) actions.add('开' + position.direction);
+      if (position.direction !== openingDirection && (started > opened + 1 || filled >= ended - 1)) actions.add('平' + position.direction);
+    }
+  }
+  return actions;
+}
+
+function currentOpeningTrades(trades, section) {
+  const openings = new Set();
+  const fetchedAt = Date.parse(section?.fetched_at);
+  if (section?.status !== 'ok' || !Number.isFinite(fetchedAt)) return openings;
+  for (const position of section.rows) {
+    if (position.position_side !== 'BOTH') continue;
+    const side = position.direction === '多' ? 'BUY' : 'SELL';
+    const group = trades.filter(trade => trade.symbol === position.symbol);
+    if (group[0]?.timeMs > fetchedAt) continue;
+    const run = [];
+    let quantity = 0;
+    for (const trade of group) {
+      if (trade.position_side !== 'BOTH' || trade.side !== side || trade.realized_pnl !== 0) break;
+      run.push(trade);
+      quantity += trade.quantity;
+    }
+    // Only use an uninterrupted run which accounts for the entire disclosed position.
+    if (run.length && sameQuantity(quantity, position.remaining_quantity)) {
+      for (const trade of run) openings.add(trade);
+    }
+  }
+  return openings;
+}
+
+export function tradeActivity(orders, {positions = [], currentPositions} = {}) {
+  const trades = orders.filter(order => Number.isFinite(order.quantity) && order.quantity > 0).map(order => {
     const time = order.updated_at || order.time;
     const timeMs = ms(order.updated_ms, order.updated_at) ?? ms(order.time_ms, order.time) ?? 0;
     const value = Number.isFinite(order.price) && order.price > 0 ? order.price * order.quantity : null;
-    return {...order, kind, action, time, timeMs, value};
+    return {...order, time, timeMs, value};
   }).sort((a, b) => b.timeMs - a.timeMs);
+  const openings = currentOpeningTrades(trades, currentPositions);
+  return trades.map(trade => {
+    const effect = orderEffect(trade);
+    let action, evidence;
+    if (effect) {
+      action = (effect === 1 ? '开' : '平') + (trade.position_side === 'LONG' ? '多' : '空');
+    } else if (trade.position_side === 'BOTH' && ['BUY', 'SELL'].includes(trade.side)) {
+      const opening = trade.side === 'BUY' ? '开多' : '开空';
+      const closing = trade.side === 'BUY' ? '平空' : '平多';
+      const historical = historicalActions(trade, positions);
+      const hasRealizedPnl = Number.isFinite(trade.realized_pnl) && trade.realized_pnl !== 0;
+      if (hasRealizedPnl && !historical.has(opening)) {
+        action = closing;
+        evidence = historical.has(closing) ? '币安仓位历史' : '币安成交已实现盈亏显示该笔包含平仓';
+      } else if (!hasRealizedPnl && historical.size === 1) {
+        [action] = historical;
+        evidence = '币安仓位历史';
+      } else if (!historical.size && openings.has(trade)) {
+        action = opening;
+        evidence = '近期同向成交数量与币安公开持仓一致';
+      }
+    }
+    const kind = action?.startsWith('开') ? 'open' : action?.startsWith('平') ? 'close' : 'unknown';
+    return {...trade, kind, action:action || trade.action || '方向待确认', evidence};
+  });
 }
 
 // Fill the horizontal columns without relabelling a single addition/reduction

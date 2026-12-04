@@ -51,7 +51,8 @@ export function normalizeOrder(row) {
   return {symbol:String(row.symbol || '—'),side,position_side:position,action,
     time:timestamp(row.orderTime),time_ms:number(row.orderTime),updated_at:timestamp(row.orderUpdateTime),
     updated_ms:number(row.orderUpdateTime),
-    price:number(row.avgPrice),quantity:number(row.executedQty),base_asset:row.baseAsset,quote_asset:row.quoteAsset};
+    price:number(row.avgPrice),quantity:number(row.executedQty),realized_pnl:number(row.totalPnl),
+    base_asset:row.baseAsset,quote_asset:row.quoteAsset};
 }
 
 export function normalizePosition(row) {
@@ -79,7 +80,7 @@ function normalizePublicPositions(data) {
       throw new SourceError('INVALID_POSITIONS','币安公开持仓结构异常');
     }
     const short = row.positionSide === 'SHORT' || (row.positionSide === 'BOTH' && amount < 0);
-    rows.push({symbol:row.symbol,direction:short ? '空' : '多',entry_price:entry,
+    rows.push({symbol:row.symbol,direction:short ? '空' : '多',position_side:row.positionSide,entry_price:entry,
       remaining_quantity:Math.abs(amount),mark_price:number(row.markPrice),
       unrealized_pnl:number(row.unrealizedProfit),quote_asset:row.collateral});
   }
