@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {mergeRecords,recordColumns} from '../public/copy-trading-records.js';
+import {mergeRecords,reconstructHoldings,recordColumns} from '../public/copy-trading-records.js';
 import {normalizeOrder,normalizePosition} from '../src/copy-trading.js';
 
 const start = Date.parse('2026-11-26T01:00:00Z');
 const position = (id,side,status,opened,closed,updated) => normalizePosition({positionId:id,symbol:'BTCUSDT',side,status,opened,closed,updateTime:updated,avgCost:100,avgClosePrice:110,closedVolume:2});
-const order = (side,positionSide,time,price=105) => normalizeOrder({symbol:'BTCUSDT',side,positionSide,orderTime:time,avgPrice:price,executedQty:1});
+const order = (side,positionSide,time,price=105,quantity=1) => normalizeOrder({symbol:'BTCUSDT',side,positionSide,orderTime:time,avgPrice:price,executedQty:quantity});
 const snapshot = (positions,orders) => ({positions:{rows:positions},orders:{rows:orders}});
 
 const open = position('partial','Long','Partially Closed',start,null,start+5000);
@@ -70,4 +70,47 @@ assert.equal(deduped.length,1);
 assert.equal(deduped[0].entry_price,99);
 assert.equal(mergeRecords(snapshot([], [order('BUY','LONG',start)]))[0].state,'unknown','hidden or unavailable position data must not manufacture open status');
 assert.deepEqual(mergeRecords(null),[]);
-console.log('unified records: partial/closed states, unique cycle matching, hedge isolation, ambiguity and missing-evidence checks passed');
+
+const project = (positions, orders) => reconstructHoldings(mergeRecords(snapshot(positions, orders)));
+const buy = (offset, price, qty) => order('BUY','LONG',start + offset,price,qty);
+const sell = (offset, price, qty) => order('SELL','LONG',start + offset,price,qty);
+const fills = [buy(0,100,2), buy(1000,130,1), sell(2000,150,1), buy(3000,125,1)];
+const [estimate] = project([], [fills[2], fills[0], fills[3], fills[1]]);
+assert.equal(estimate.status,'推算持仓');
+assert.equal(estimate.remaining_quantity,3);
+assert.equal(estimate.entry_price,115,'reduce at 150 without altering the 110 basis, then add 1 at 125');
+assert.equal(estimate.closed_quantity,1);
+assert.equal(estimate.close_price,150);
+assert.deepEqual(estimate.operations,[...fills].reverse());
+
+const [reopened, flat] = project([], [...fills, sell(4000,160,3), buy(5000,92,1)]);
+assert.equal(reopened.state,'open');
+assert.equal(reopened.remaining_quantity,1);
+assert.equal(reopened.entry_price,92,'start a fresh basis after closing to zero');
+assert.equal(flat.state,'closed');
+assert.equal(flat.status,'推算已平仓');
+assert.equal(flat.entry_quantity,4);
+assert.equal(flat.entry_price,113.75,'the closed record shows the average of the opening fills');
+assert.equal(flat.close_price,157.5);
+assert.equal(flat.operation_count,5);
+assert.equal(project([], [buy(0,100,0.1), buy(1,100,0.2), sell(2,101,0.3)])[0].state,'closed','fractional fills must match at zero despite floating-point noise');
+assert.equal(project([], [buy(0,100,1), sell(1,110,1.5)]).filter(row => row.state === 'open').length,0,'a truncated cycle must not invent a reverse position');
+assert.equal(project([], [sell(0,110,1)])[0].state,'unknown','an isolated reduction does not establish a remaining size');
+assert.equal(project([], [buy(0,100,1), buy(1,null,1)])[0].entry_price,null,'an unknown execution price must not invent the average');
+assert(project([], [buy(0,100,1), order('SELL','SHORT',start,110,2), order('BUY','BOTH',start)]).some(row => row.direction === '空' && row.remaining_quantity === 2));
+assert.equal(project([], [buy(0,100,1), order('SELL','SHORT',start,110,2)]).length,2);
+assert.equal(project([closed], [buy(9999,120,10), buy(10000,101,1), buy(30000,90,1)]).filter(row => row.state === 'open')[0].remaining_quantity,1,'official closure must reset old fills');
+assert.equal(project([closed,overlapping], [buy(18000,111,1)]).filter(row => row.state === 'open').length,0,'ambiguous fills before a later official close must not resurface');
+
+const [declared] = project([open], [buy(0,100,3), sell(2000,155,2), buy(6000,120,1)]);
+assert.equal(declared.position_id,'partial','a later addition folds into the one official position');
+assert.equal(declared.remaining_quantity,2);
+assert.equal(declared.entry_price,110);
+assert.equal(declared.close_price,155);
+assert.equal(declared.operation_count,3);
+assert.equal(project([open], [buy(1000,100,3)])[0].remaining_quantity,undefined,'missing the original opening prevents inference of official remaining size');
+const uncertain = position('uncertain','Long','unexpected',start,null,start+1000);
+assert.equal(project([uncertain], [buy(0,100,3)])[0].status,'推算持仓');
+assert.equal(project([uncertain], [buy(1000,100,3),sell(2000,120,2)])[0].remaining_quantity,1);
+assert.equal(project([uncertain], [buy(0,100,3), sell(1000,120,3)])[0].status,'推算已平仓');
+console.log('copy records: weighted averages, reductions, full closes, reopens, hedge isolation, official boundaries and incomplete histories passed');
