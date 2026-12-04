@@ -3,6 +3,7 @@ import argparse
 import datetime
 import http.server
 import json
+import math
 import resource
 import time
 import urllib.error
@@ -10,9 +11,13 @@ import urllib.parse
 import urllib.request
 
 MAX_BYTES = 128 * 1024
+MAX_POSITION_BYTES = 1024 * 1024
 TTL = 120
 PREFIX = "/minimaomao-data/lead-portfolio/"
 UPSTREAM = "https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/"
+PUBLIC_POSITIONS_URL = urllib.parse.urljoin(UPSTREAM, "../lead-data/positions")
+QUERY_SECTIONS = {"detail", "current-positions"}
+SECTIONS = QUERY_SECTIONS | {"order-history", "position-history"}
 HISTORY_PAGE_SIZES = (50, 200)
 HISTORY_PAGE_LIMIT = 20
 HISTORY_RETRY_SECONDS = 8
@@ -36,27 +41,44 @@ def source_read(section, portfolio_id, page=1, size=20):
 
 
 def _source_read(section, portfolio_id, timeout, page=1, size=20):
-    url = UPSTREAM + section
+    current = section == "current-positions"
+    url = PUBLIC_POSITIONS_URL if current else UPSTREAM + section
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     data = None
-    if section == "detail":
+    if section in QUERY_SECTIONS:
         url += "?portfolioId=" + portfolio_id
     else:
         data = json.dumps({"portfolioId": portfolio_id, "pageNumber": page, "pageSize": size}).encode()
     try:
+        limit = MAX_POSITION_BYTES if current else MAX_BYTES
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as response:
-            body = response.read(MAX_BYTES + 1)
-        if len(body) > MAX_BYTES:
+            body = response.read(limit + 1)
+        if len(body) > limit:
             raise SourceFailure("RESPONSE_TOO_LARGE")
         result = json.loads(body)
         value = result.get("data")
-        if result.get("code") != "000000" or result.get("success") is not True or not isinstance(value, dict):
+        if result.get("code") != "000000" or result.get("success") is not True or not isinstance(value, list if current else dict):
             code = str(result.get("code", ""))
             raise SourceFailure("BINANCE_" + code if code.isdigit() and len(code) <= 24 else "BINANCE_ERROR")
         if section == "detail":
             if value.get("leadPortfolioId") != portfolio_id:
                 raise SourceFailure("IDENTITY_MISMATCH")
             value = {key: value.get(key) for key in ["leadPortfolioId", "nickname", "status", "positionShow", "lastTradeTime"]}
+        elif current:
+            positions = []
+            for row in value:
+                if not isinstance(row, dict) or type(row.get("positionAmount")) not in (str, int, float):
+                    raise SourceFailure("INVALID_POSITIONS")
+                try:
+                    amount = float(row["positionAmount"])
+                except (ValueError, OverflowError):
+                    raise SourceFailure("INVALID_POSITIONS") from None
+                if not math.isfinite(amount):
+                    raise SourceFailure("INVALID_POSITIONS")
+                if amount:
+                    positions.append({key: row.get(key) for key in ("symbol", "positionAmount", "positionSide",
+                                      "entryPrice", "markPrice", "unrealizedProfit", "collateral")})
+            value = positions
         elif (not isinstance(value.get("list"), list) or len(value["list"]) > size
               or any(not isinstance(row, dict) for row in value["list"])):
             raise SourceFailure("INVALID_RECORDS")
@@ -79,7 +101,7 @@ class Records:
         self.entries = {}
 
     def get(self, section, portfolio_id, page=1, size=20):
-        if section not in {"detail", "order-history", "position-history"} or portfolio_id not in self.ids:
+        if section not in SECTIONS or portfolio_id not in self.ids:
             raise ValueError("unsupported request")
         if type(page) is not int or type(size) is not int:
             raise ValueError("unsupported pagination")
@@ -88,6 +110,11 @@ class Records:
         if not standard and not history:
             raise ValueError("unsupported pagination")
         key = (section, portfolio_id, page, size)
+        if section == "current-positions":
+            profile = self.get("detail", portfolio_id)
+            if profile["error"] or (profile["data"] or {}).get("data", {}).get("positionShow") is not True:
+                self.entries.pop(key, None)
+                return {"data": None, "fetched_at": None, "error": "POSITIONS_NOT_PUBLIC"}
         previous = self.entries.get(key)
         now = self.clock()
         if previous:
@@ -98,7 +125,8 @@ class Records:
             data = self.fetch(section, portfolio_id) if standard else self.fetch(section, portfolio_id, page, size)
             value = {"data": data, "fetched_at": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat(), "error": None}
         except SourceFailure as error:
-            value = {"data": previous["data"] if previous else None, "fetched_at": previous["fetched_at"] if previous else None, "error": str(error)}
+            keep_previous = previous and section != "current-positions"
+            value = {"data": previous["data"] if keep_previous else None, "fetched_at": previous["fetched_at"] if keep_previous else None, "error": str(error)}
         value["attempt"] = now
         self.entries[key] = value
         return value
@@ -132,11 +160,11 @@ def handler_for(records):
             if url.path == "/health" and self.command == "GET":
                 return self.reply(200, {"ok": True, "traders": len(records.ids), "cache_entries": len(records.entries), "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})
             section = url.path.removeprefix(PREFIX)
-            if not url.path.startswith(PREFIX) or section not in {"detail", "order-history", "position-history"}:
+            if not url.path.startswith(PREFIX) or section not in SECTIONS:
                 return self.reply(404, {"error": "not found"})
             try:
                 page, size = 1, 20
-                if section == "detail":
+                if section in QUERY_SECTIONS:
                     params = urllib.parse.parse_qs(url.query, keep_blank_values=True)
                     if self.command != "GET" or set(params) != {"portfolioId"} or len(params["portfolioId"]) != 1:
                         raise ValueError()

@@ -24,6 +24,8 @@ const first = await reader(incoming());
 assert.equal(calls,3);
 assert.equal(first.orders.status,'ok');
 assert.equal(first.profile.data.positionShow,false);
+assert.equal(first.current_positions.status,'hidden');
+assert.deepEqual(first.current_positions.rows,[]);
 assert.equal(first.orders.rows[1].time,'2026-11-26 07:56:29');
 assert(first.orders.rows[0].time_ms>first.orders.rows[1].time_ms);
 await reader(incoming());
@@ -32,6 +34,7 @@ assert.equal(calls,3,'fresh cached data must not create extra upstream requests'
 time += 120001; failing = true;
 const stale = await reader(incoming());
 assert.equal(stale.orders.status,'stale');
+assert.equal(stale.current_positions.status,'unavailable','stale visibility cannot confirm a current position');
 assert.deepEqual(stale.orders.rows,first.orders.rows);
 assert.equal(stale.orders.fetched_at,first.orders.fetched_at,'failure must not advance source timestamp');
 assert.equal(calls,6);
@@ -160,3 +163,60 @@ assert.equal(missingTime.orders.status,'stale');
 assert.equal(missingTime.orders.diagnostic.code,'INVALID_SOURCE_TIME');
 assert.equal(missingTime.orders.fetched_at,sourceTime);
 console.log('cloud HTTP diagnostics, isolated source caches and honest relay timestamps passed');
+
+const publicId = '4708220152086930177';
+let publicTime = 1795660000000;
+let visibility = true;
+let currentReads = 0;
+let publicPositions = [
+  {symbol:'ZECUSDT',positionSide:'BOTH',positionAmount:'-162.559',entryPrice:'922.6206812908',
+    markPrice:'884.51175618',unrealizedProfit:'6194.94875695',collateral:'USDT'},
+  {symbol:'BTCUSDT',positionSide:'BOTH',positionAmount:'11.506',entryPrice:'52125.15039109'},
+  {symbol:'ANTUSDT',positionSide:'SHORT',positionAmount:'1396.99',entryPrice:'107.378760263'},
+  {symbol:'TQQQUSDT',positionSide:'LONG',positionAmount:'2203.17',entryPrice:'48.23797247365'},
+  {symbol:'ETHUSDT',positionSide:'BOTH',positionAmount:'0',entryPrice:'0.0'}
+];
+const publicReader = createReader({now:()=>publicTime,wait:async()=>{},memory:new Map(),inflight:new Map(),fetcher:async (url,options)=>{
+  const source = new URL(url);
+  let data = {list:[position],total:1};
+  if (source.pathname.endsWith('/detail')) data = {leadPortfolioId:publicId,positionShow:visibility};
+  if (source.pathname.endsWith('/positions')) {
+    assert(source.pathname.endsWith('/lead-data/positions'));
+    assert.equal(source.searchParams.get('portfolioId'),publicId);
+    assert.equal(options.method,undefined);
+    currentReads++;
+    if (publicPositions === null) return new Response('', {status:503});
+    data = publicPositions;
+  }
+  return new Response(JSON.stringify({code:'000000',success:true,data}));
+}});
+const current = async () => (await publicReader(forTrader(publicId))).current_positions;
+const disclosed = await current();
+assert.equal(disclosed.status,'ok');
+assert.deepEqual(disclosed.rows.map(row => [row.symbol,row.direction,row.remaining_quantity]),[
+  ['ZECUSDT','空',162.559],['BTCUSDT','多',11.506],['ANTUSDT','空',1396.99],['TQQQUSDT','多',2203.17]
+]);
+assert.equal(disclosed.rows[0].entry_price,922.6206812908);
+assert.equal(disclosed.rows[0].unrealized_pnl,6194.94875695);
+assert.equal(disclosed.rows[0].mark_price,884.51175618);
+assert.equal(disclosed.rows[0].opened_at,undefined);
+publicTime += 120001;
+publicPositions = null;
+const failedPositions = await current();
+assert.equal(failedPositions.status,'unavailable');
+assert.deepEqual(failedPositions.rows,[]);
+publicTime += 120001;
+visibility = false;
+assert.equal((await current()).status,'hidden');
+assert.equal(currentReads,2);
+publicTime += 120001;
+visibility = true;
+publicPositions = [];
+const emptyPositions = await current();
+assert.equal(emptyPositions.status,'ok');
+assert.deepEqual(emptyPositions.rows,[]);
+publicTime += 120001;
+publicPositions = [{symbol:'ZECUSDT',positionAmount:'bad'}];
+const malformedPositions = await current();
+assert.equal(malformedPositions.diagnostic.code,'INVALID_POSITIONS');
+console.log('current public holdings: live schema, visibility, quantities, no historical override, empty and failure checks passed');

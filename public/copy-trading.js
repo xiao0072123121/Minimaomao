@@ -46,17 +46,21 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   const number = value => value == null || !Number.isFinite(Number(value)) ? '—' :
     Number(value).toLocaleString('en-US', {maximumFractionDigits: 10});
   const pnlFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2, signDisplay:'exceptZero'});
+  const formatPnl = (value, quote) => value == null ? '—' : [pnlFormat.format(value),quote].filter(Boolean).join(' ');
   function paintPrices() {
     const fresh = priceSnapshotTime >= Date.now() - 45000;
-    for (const {holding, priceCell, pnlCell} of pricedRows) {
+    for (const {holding, priceCell} of pricedRows) {
       const quote = fresh ? prices.get(holding.symbol) : null;
       const price = quote?.price ?? null;
       priceCell.textContent = number(price);
       priceCell.title = quote ? '币安最新成交价 · ' + new Date(quote.time).toLocaleString('sv-SE', {timeZone:'Asia/Shanghai'}) + '（北京时间）' : '';
-      const pnl = estimateUnrealized(holding, price);
-      pnlCell.textContent = pnl ? `${pnlFormat.format(pnl.value)} ${pnl.quote}` : '—';
-      pnlCell.classList.toggle('metric-positive', pnl?.value >= .005);
-      pnlCell.classList.toggle('metric-negative', pnl?.value <= -.005);
+      if (snapshot?.current_positions.status === 'hidden') {
+        const pnlCell = priceCell.parentElement.querySelector('.copy-holding-pnl');
+        const pnl = estimateUnrealized(holding, price);
+        pnlCell.textContent = formatPnl(pnl?.value, pnl?.quote);
+        pnlCell.classList.toggle('metric-positive', pnl?.value >= .005);
+        pnlCell.classList.toggle('metric-negative', pnl?.value <= -.005);
+      }
     }
   }
   function stopPrices() {
@@ -129,10 +133,8 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     pricedRows = [];
     for (const item of rows) {
       const row = document.createElement('tr');
-      if (item.record_id) row.dataset.recordId = item.record_id;
-      if (item.operation_count != null) row.dataset.operationCount = item.operation_count;
       for (const value of values(item)) cell(row, ...value);
-      pricedRows.push({holding:item, priceCell:row.querySelector('.copy-holding-price'), pnlCell:row.querySelector('.copy-holding-pnl')});
+      pricedRows.push({holding:item, priceCell:row.querySelector('.copy-holding-price')});
       fragment.append(row);
     }
     if (!rows.length) {
@@ -243,6 +245,11 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   }
   function sectionState(id, data, label) {
     const state = byId(id);
+    if (data.status === 'hidden') {
+      state.textContent = `${label}：带单员未公开`;
+      state.classList.remove('copy-warning');
+      return;
+    }
     state.textContent = `${label}：${data.status === 'ok' ? '已获取' : data.status === 'stale' ? '刷新失败，保留上次记录' : '数据暂不可用'} · ${data.fetched_at ? '获取于 ' + new Date(data.fetched_at).toLocaleString('sv-SE', {timeZone:'Asia/Shanghai'}) : '尚无成功记录'}${data.status !== 'ok' && data.error ? ' · ' + data.error : ''}`;
     state.classList.toggle('copy-warning', data.status !== 'ok');
   }
@@ -268,15 +275,17 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     byId('trader-description').textContent = `组合 ${selectedId} · 公开操作 · 北京时间 · 每2分钟检查更新`;
     byId('trader-source').href = `https://www.binance.bh/zh-CN/copy-trading/lead-details/${selectedId}?timeRange=30D`;
     if (profile?.nickname) traderSelect.selectedOptions[0].textContent = profile.nickname;
-    const symbols = [...new Set([...(snapshot?.orders.rows || []), ...(snapshot?.positions.rows || []),
-      ...(history?.rows || [])].map(row => row.symbol))].sort();
+    const historicalPositions = snapshot?.current_positions?.status === 'hidden' ? (snapshot.positions?.rows || []) : [];
+    const symbols = [...new Set([...(snapshot?.orders.rows || []), ...(snapshot?.current_positions?.rows || []),
+      ...historicalPositions, ...(history?.rows || [])].map(row => row.symbol))].sort();
     filter.replaceChildren(new Option('全部品种', ''), ...symbols.map(value => new Option(value, value)));
     if (symbols.includes(symbol)) filter.value = symbol;
     filter.disabled = !snapshot && !history;
     actionFilter.value = action;
     actionFilter.disabled = !snapshot && !history;
     if (!snapshot) {
-      byId('position-visibility').textContent = '等待读取这位带单员的持仓公开状态。';
+      byId('holdings-pnl-title').textContent = '未实现盈亏';
+      byId('holdings-note').textContent = '公开持仓由币安提供。';
       for (const section of ['orders', 'positions']) {
         byId(section + '-state').textContent = '尚未取得这位带单员的记录';
         byId(section + '-state').classList.remove('copy-warning');
@@ -285,70 +294,62 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       renderHistory();
       return;
     }
-    byId('position-visibility').textContent = profile?.positionShow === false && snapshot.profile.status === 'ok'
-      ? '带单员隐藏了当前持仓，推算结果基于可见成交。'
-      : '正在持仓包含公开确认和按成交推算的仓位，数据可能延迟。';
     render();
   }
   function render() {
     renderHistory();
     if (!snapshot) return;
     const symbol = filter.value;
-    const holdings = reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open' && (!symbol || row.symbol === symbol));
-    const orderUnavailable = snapshot.orders.status === 'unavailable';
-    const holdingsUnavailable = orderUnavailable && snapshot.positions.status === 'unavailable';
-    const estimatedCount = holdings.filter(row => row.estimated).length;
-    byId('holdings-count').textContent = holdingsUnavailable ? '持仓数据暂不可用'
-      : `公开确认 ${holdings.length - estimatedCount} · 推算 ${estimatedCount}`;
-    const operationText = operation => `${operation.action}\n${operation.time || '时间待确认'}\n价格 ${number(operation.price)} · 数量 ${number(operation.quantity)}`;
+    const positions = snapshot.current_positions;
+    const hidden = positions.status === 'hidden';
+    const estimates = hidden && snapshot.orders.status === 'ok' && snapshot.positions?.status === 'ok'
+      ? reconstructHoldings(mergeRecords(snapshot)).filter(row => row.state === 'open' && row.remaining_quantity > 0)
+      : [];
+    const holdings = (hidden ? estimates : positions.rows).filter(row => !symbol || row.symbol === symbol);
+    const holdingStatus = {ok:`币安公开持仓 ${holdings.length} 条`,
+      hidden:holdings.length ? `带单员未公开持仓 · 根据近期成交估算 ${holdings.length} 条` : '带单员未公开持仓',
+      unavailable:'公开持仓暂不可用'};
+    byId('holdings-count').textContent = holdingStatus[positions.status];
+    byId('holdings-pnl-title').textContent = hidden ? '预估盈亏' : '未实现盈亏';
+    byId('holdings-note').textContent = hidden
+      ? '当前价格取币安最新成交价。持仓估算仅依据近期公开记录，可能遗漏更早的成交。'
+      : '持仓和未实现盈亏取自币安公开仓位。当前价格取币安最新成交价，每 15 秒检查。币安未提供的字段显示“—”。';
     const activity = row => {
-      const reduced = row.closed_quantity > 0;
-      if (!row.latest_operation && !reduced) return '最近操作页未覆盖';
+      const side = row.direction === '多' ? 'LONG' : 'SHORT';
+      const operation = row.latest_operation || snapshot.orders.rows.find(order => order.symbol === row.symbol &&
+        (order.position_side === side || order.position_side === 'BOTH'));
+      if (!operation) return '—';
       const details = document.createElement('details');
       const summary = document.createElement('summary');
-      summary.textContent = row.latest_operation
-        ? `${row.latest_operation.action}\n${row.operation_count > 1 ? '共 ' + row.operation_count + ' 笔操作，点击展开' : '查看成交明细'}`
-        : '查看已平部分';
+      const operations = row.operations?.length ? row.operations : [operation];
+      summary.textContent = operations.length > 1 ? `${operation.action}\n共 ${operations.length} 笔操作，点击展开` : operation.action;
       details.append(summary);
-      if (reduced) {
-        const closed = document.createElement('p');
-        closed.textContent = `已平数量 ${number(row.closed_quantity)} · 已平部分均价 ${number(row.close_price)}`;
-        details.append(closed);
-      }
-      for (const operation of row.operations) {
+      for (const fill of operations) {
         const item = document.createElement('p');
-        item.textContent = operationText(operation);
+        item.textContent = `${fill.action} · ${fill.time || '时间待确认'}\n价格 ${number(fill.price)} · 数量 ${number(fill.quantity)}`;
         details.append(item);
       }
       return details;
     };
-    const annotated = (value, hint, modifier = '') => {
-      if (!hint) return value;
-      const label = document.createElement('span');
-      label.textContent = value || '—';
-      const note = document.createElement('small');
-      note.className = 'copy-fill-note' + (modifier ? ' ' + modifier : '');
-      note.textContent = hint;
-      label.append(note);
-      return label;
-    };
     holdingsTable(holdings, row => {
-      const state = [row.estimated ? '' : row.status, row.partial_closed ? '已部分平仓' : ''].filter(Boolean).join(' · ');
-      const directionClass = row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : '';
+      const directionClass = row.direction === '多' ? 'copy-long' : 'copy-short';
+      const pnl = document.createElement('span');
+      pnl.textContent = formatPnl(row.unrealized_pnl,row.quote_asset);
+      if (row.mark_price > 0) pnl.title = '币安仓位标记价格 ' + number(row.mark_price);
+      const pnlClass = row.unrealized_pnl >= .005 ? 'metric-positive' : row.unrealized_pnl <= -.005 ? 'metric-negative' : '';
       return [
-        [annotated(`${row.symbol} / ${row.direction}`, state, 'copy-holding-state'), `copy-holding-symbol ${directionClass}`],
+        [`${row.symbol} / ${row.direction}`, `copy-holding-symbol ${directionClass}`],
         [number(row.entry_price)],
         ['—', 'copy-holding-price'],
-        [annotated(number(row.remaining_quantity), row.remaining_quantity != null && !row.estimated ? '按成交推算' : '')],
-        ['—', 'copy-holding-pnl'],
-        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : ''), 'copy-holding-time'],
+        [number(row.remaining_quantity)],
+        [pnl, `copy-holding-pnl ${pnlClass}`],
+        [row.opened_at || '—', 'copy-holding-time'],
         [activity(row), 'copy-activity'],
       ];
-    }, holdingsUnavailable
-      ? '持仓数据暂不可用，等待刷新'
-      : symbol ? '当前品种暂无可显示的持仓' : '暂无可显示的持仓');
+    }, positions.status === 'ok' ? (symbol ? '当前品种暂无公开持仓' : '币安当前公开持仓为空')
+      : holdingStatus[positions.status]);
     sectionState('orders-state', snapshot.orders, '操作记录');
-    sectionState('positions-state', snapshot.positions, '仓位记录');
+    sectionState('positions-state', positions, '公开持仓');
   }
   async function refreshHistory(portfolioId, sequence, signal) {
     readingHistory = true;
@@ -394,8 +395,9 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       const data = await response.json();
       if (sequence !== requestSequence || portfolioId !== selectedId) return;
       if (data.portfolio_id !== portfolioId) throw new Error('带单员身份不匹配');
-      if (!data.orders || !data.positions || !Array.isArray(data.orders.rows) || !Array.isArray(data.positions.rows) || !data.profile) throw new Error('数据结构异常');
-      for (const name of ['orders', 'positions', 'profile']) {
+      if (!Array.isArray(data.orders?.rows) || !data.profile || !Array.isArray(data.current_positions?.rows) ||
+          !['ok','hidden','unavailable'].includes(data.current_positions.status)) throw new Error('数据结构异常');
+      for (const name of ['orders', 'profile']) {
         if (data[name].status === 'unavailable' && snapshot?.[name]?.status !== 'unavailable' && snapshot?.[name]?.fetched_at) {
           data[name] = {...snapshot[name], status:'stale', error:data[name].error, diagnostic:data[name].diagnostic};
         }
@@ -403,13 +405,15 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       snapshot = data;
       updateRegistry(data.traders);
       present();
-      const healthy = [data.orders, data.positions, data.profile].every(section => section.status === 'ok');
+      const healthy = data.orders.status === 'ok' && data.profile.status === 'ok' && data.current_positions.status !== 'unavailable';
       setStatus(healthy ? '记录已读取 · 每2分钟检查更新，币安可能延迟发布' : '部分数据暂不可用或已过期，请查看各列表的获取时间', !healthy);
     } catch (_) {
       if (sequence !== requestSequence || portfolioId !== selectedId) return;
-      setStatus(snapshot ? '刷新失败，正在显示上次记录；以下获取时间未更新' : '暂时无法读取这位带单员的记录，请稍后刷新', true);
-      if (!snapshot) {
-        byId('position-visibility').textContent = '当前持仓公开状态待核验。';
+      setStatus(snapshot ? '刷新失败，操作记录的获取时间未更新' : '暂时无法读取这位带单员的记录，请稍后刷新', true);
+      if (snapshot) {
+        snapshot = {...snapshot,current_positions:{status:'unavailable',rows:[]}};
+        present();
+      } else {
         for (const section of ['orders', 'positions']) {
           byId(section + '-state').textContent = '尚未取得数据';
         }

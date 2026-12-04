@@ -155,18 +155,17 @@
             </div>
           </div>
           <div class="copy-notes">
-            <p id="copy-position-visibility">打开此 Tab 后核验当前持仓公开状态。</p>
             <p id="copy-refresh-state" role="status" aria-live="polite">打开此 Tab 后读取最新记录。</p>
             <p id="copy-orders-state">操作记录等待读取</p>
-            <p id="copy-positions-state">仓位记录等待读取</p>
+            <p id="copy-positions-state">公开持仓等待读取</p>
           </div>
         </section>
         <section class="panel section-panel" aria-labelledby="copy-holdings-title">
           <div class="section-toolbar">
             <div><h2 id="copy-holdings-title">正在持仓</h2><p id="copy-holdings-count">等待读取</p></div>
           </div>
-          <div class="table-wrap"><table class="data-table copy-holdings-table"><thead><tr><th>品种 / 方向</th><th>持仓均价</th><th>当前价格</th><th>持仓数量</th><th>预估盈亏</th><th>开仓时间（北京时间）</th><th>最新操作</th></tr></thead><tbody id="copy-holdings-body"><tr class="empty-row"><td colspan="7">等待读取持仓记录</td></tr></tbody></table></div>
-          <p class="copy-notes copy-holdings-note">当前价格取币安合约最新成交价，每 15 秒检查。预估盈亏按剩余仓位计算，手续费和资金费另计。报价或持仓数据不足时，预估盈亏显示“—”。</p>
+          <div class="table-wrap"><table class="data-table copy-holdings-table"><thead><tr><th>品种 / 方向</th><th>持仓均价</th><th>当前价格</th><th>持仓数量</th><th id="copy-holdings-pnl-title">未实现盈亏</th><th>开仓时间（北京时间）</th><th>最新操作</th></tr></thead><tbody id="copy-holdings-body"><tr class="empty-row"><td colspan="7">等待读取持仓记录</td></tr></tbody></table></div>
+          <p id="copy-holdings-note" class="copy-notes copy-holdings-note">公开持仓由币安提供。</p>
         </section>
         <section class="panel section-panel" aria-labelledby="copy-records-title">
           <div class="section-toolbar">
@@ -179,7 +178,6 @@
             <button id="copy-collapse-trades" class="secondary-button" type="button" aria-controls="copy-trades" hidden>收起</button>
           </div>
         </section>
-        <p class="copy-footnote">推算使用最近20条公开操作和20条仓位记录，可能缺少更早的开仓或减仓。加仓按数量加权更新成本均价，减仓保留剩余仓位的成本均价。资料不足的数字以“—”显示。</p>
       </section>
 
       <section id="view-simulation" class="app-view" data-app-view="simulation">
@@ -298,6 +296,6 @@
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>
-  <script type="module" src="copy-trading.js?v=20261204-copy-holdings-type"></script>
+  <script type="module" src="copy-trading.js?v=20261204-binance-public-positions"></script>
 </body>
 </html>

@@ -16,7 +16,9 @@ export const TRADERS = Object.freeze([
 export const REFRESH_SECONDS = 120;
 export const COPY_TRADES_PATH = '/api/copy-trading/trades';
 const PREFIX = 'https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/';
+const PUBLIC_POSITIONS_URL = new URL('../lead-data/positions', PREFIX).href;
 const MAX_BYTES = 128 * 1024;
+const MAX_POSITION_BYTES = 1024 * 1024;
 const PAGE_SIZE = 20;
 const HISTORY_PAGE_SIZE = 200;
 const HISTORY_PAGE_LIMIT = 20;
@@ -64,6 +66,26 @@ export function normalizePosition(row) {
     entry_price:number(row.avgCost),close_price:number(row.avgClosePrice),closed_quantity:number(row.closedVolume)};
 }
 
+function normalizePublicPositions(data) {
+  if (!Array.isArray(data)) throw new SourceError('INVALID_POSITIONS','币安公开持仓结构异常');
+  const rows = [];
+  for (const row of data) {
+    const amount = number(row?.positionAmount);
+    if (amount === 0) continue;
+    const entry = number(row?.entryPrice);
+    if (amount == null || !(entry > 0) || typeof row.symbol !== 'string' ||
+        !/^[\p{L}\p{N}_-]{1,32}$/u.test(row.symbol) ||
+        !['BOTH','LONG','SHORT'].includes(row.positionSide)) {
+      throw new SourceError('INVALID_POSITIONS','币安公开持仓结构异常');
+    }
+    const short = row.positionSide === 'SHORT' || (row.positionSide === 'BOTH' && amount < 0);
+    rows.push({symbol:row.symbol,direction:short ? '空' : '多',entry_price:entry,
+      remaining_quantity:Math.abs(amount),mark_price:number(row.markPrice),
+      unrealized_pnl:number(row.unrealizedProfit),quote_asset:row.collateral});
+  }
+  return {rows};
+}
+
 export async function readBoundedJson(response, maxBytes = MAX_BYTES) {
   if (response.status !== 200 || !response.body) throw new SourceError('HTTP_ERROR',`数据源请求失败（HTTP ${response.status}）`,{http_status:response.status});
   const reader = response.body.getReader();
@@ -92,22 +114,24 @@ async function fetchSection(section,fetcher,portfolioId,prefix,page = 1,size = P
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(),5000);
   try {
-    let url = prefix + section;
+    const current = section === 'current-positions';
+    let url = current && prefix === PREFIX ? PUBLIC_POSITIONS_URL : prefix + section;
     const options = {headers:{'Content-Type':'application/json'},signal:controller.signal};
-    if (section === 'detail') url += '?portfolioId=' + portfolioId;
+    if (section === 'detail' || current) url += '?portfolioId=' + portfolioId;
     else {
       options.method = 'POST';
       options.body = JSON.stringify({portfolioId,pageNumber:page,pageSize:size});
     }
     const response = await fetcher(url,options);
-    const result = await readBoundedJson(response);
+    const result = await readBoundedJson(response, current && prefix === PREFIX ? MAX_POSITION_BYTES : MAX_BYTES);
     if (result?.code !== '000000' || result.success !== true || !result.data || typeof result.data !== 'object') throw new SourceError('BINANCE_ERROR','币安接口返回错误',{binance_code:/^[A-Za-z0-9_-]{1,24}$/.test(result?.code) ? result.code : null});
     const data = result.data;
     let normalized;
     if (section === 'detail') {
       if (data.leadPortfolioId !== portfolioId) throw new SourceError('IDENTITY_MISMATCH','带单组合身份不匹配');
       normalized = {nickname:data.nickname,status:data.status,positionShow:data.positionShow,lastTradeTime:data.lastTradeTime};
-    } else {
+    } else if (current) normalized = normalizePublicPositions(data);
+    else {
       if (!Array.isArray(data.list) || data.list.length > size || data.list.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new SourceError('INVALID_RECORDS','币安记录结构异常');
       normalized = {list:data.list,total:data.total};
     }
@@ -233,6 +257,19 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
         view.total = saved.data?.total ?? null;
       } else view.data = saved.data;
       result[name] = view;
+    }
+    const profile = result.profile;
+    const visibility = profile.status === 'ok' ? profile.data?.positionShow : null;
+    if (visibility === true) {
+      const saved = await load('current-positions',portfolioId,url.origin,context);
+      const available = saved.data != null && !saved.error;
+      result.current_positions = {status:available ? 'ok' : 'unavailable',
+        rows:available ? saved.data.rows : [],fetched_at:available ? saved.fetched_at : null,
+        error:available ? null : '币安公开持仓暂不可用',diagnostic:saved.diagnostic};
+    } else {
+      result.current_positions = {status:visibility === false ? 'hidden' : 'unavailable',rows:[],
+        fetched_at:visibility === false ? profile.fetched_at : null,
+        error:visibility === false ? null : '当前持仓公开状态待核验'};
     }
     return result;
   };

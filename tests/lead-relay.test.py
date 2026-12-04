@@ -106,6 +106,56 @@ class RelayTest(unittest.TestCase):
                 with self.assertRaises(relay.SourceFailure):
                     relay.source_read("detail", ID)
 
+    def test_current_positions_require_fresh_public_visibility(self):
+        now = [1795660000]
+        visibility = [False]
+        calls = []
+
+        def fetch(section, portfolio_id):
+            calls.append(section)
+            if section == "detail":
+                if visibility[0] is None:
+                    raise relay.SourceFailure("HTTP_503")
+                return {"data": {"leadPortfolioId": portfolio_id, "positionShow": visibility[0]}}
+            return {"data": [{"positionAmount": "-162.559"}]}
+
+        records = relay.Records([{"id": ID}], fetch=fetch, clock=lambda: now[0])
+        self.assertIsNone(records.get("current-positions", ID)["data"])
+        self.assertEqual(calls, ["detail"])
+        now[0] += 121
+        visibility[0] = True
+        self.assertEqual(records.get("current-positions", ID)["data"]["data"], [{"positionAmount": "-162.559"}])
+        now[0] += 121
+        visibility[0] = None
+        self.assertIsNone(records.get("current-positions", ID)["data"])
+        self.assertEqual(calls, ["detail", "detail", "current-positions", "detail"])
+
+    def test_binance_current_positions_drop_zero_rows_and_unused_fields(self):
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def read(self, size):
+                self_limit.assertEqual(size, relay.MAX_POSITION_BYTES + 1)
+                return json.dumps({"code": "000000", "success": True, "data": [
+                    {"symbol": "ETHUSDT", "positionAmount": "0"},
+                    {"symbol": "ZECUSDT", "positionAmount": "-162.559", "positionSide": "BOTH",
+                     "entryPrice": "922.62", "markPrice": "884.51", "unrealizedProfit": "6194.95",
+                     "collateral": "USDT", "isolatedWallet": "0"},
+                ]}).encode()
+
+        self_limit = self
+
+        def open_request(request, timeout):
+            self.assertEqual(request.full_url, relay.PUBLIC_POSITIONS_URL + "?portfolioId=" + ID)
+            self.assertEqual(request.get_method(), "GET")
+            return Response()
+
+        with patch.object(relay.urllib.request, "urlopen", open_request):
+            rows = relay.source_read("current-positions", ID)["data"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["positionAmount"], "-162.559")
+            self.assertNotIn("isolatedWallet", rows[0])
+
 
 if __name__ == "__main__":
     unittest.main()
