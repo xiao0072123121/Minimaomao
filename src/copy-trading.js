@@ -54,7 +54,7 @@ export function normalizePosition(row) {
     entry_price:number(row.avgCost),close_price:number(row.avgClosePrice),closed_quantity:number(row.closedVolume)};
 }
 
-export async function readBoundedJson(response) {
+export async function readBoundedJson(response, maxBytes = MAX_BYTES) {
   if (response.status !== 200 || !response.body) throw new SourceError('HTTP_ERROR',`数据源请求失败（HTTP ${response.status}）`,{http_status:response.status});
   const reader = response.body.getReader();
   const chunks = [];
@@ -64,7 +64,7 @@ export async function readBoundedJson(response) {
       const {done,value} = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > MAX_BYTES) throw new SourceError('RESPONSE_TOO_LARGE','币安响应超过读取上限');
+      if (length > maxBytes) throw new SourceError('RESPONSE_TOO_LARGE','币安响应超过读取上限');
       chunks.push(value);
     }
   } catch (error) {

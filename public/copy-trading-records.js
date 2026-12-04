@@ -13,6 +13,14 @@ function orderEffect(order) {
   return undefined;
 }
 
+export function estimateUnrealized(row, markPrice) {
+  const quote = row.symbol?.match(/(USDT|USDC)(?:_\d{6})?$/)?.[1];
+  const side = ({多:1, 空:-1})[row.direction];
+  if (!quote || !side || ![row.entry_price, row.remaining_quantity, markPrice].every(value => Number.isFinite(value) && value > 0)) return null;
+  const value = (markPrice - row.entry_price) * row.remaining_quantity * side;
+  return Number.isFinite(value) ? {value, quote} : null;
+}
+
 export function tradeActivity(orders) {
   return orders.filter(order => Number.isFinite(order.quantity) && order.quantity > 0).map(order => {
     const effect = orderEffect(order);

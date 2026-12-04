@@ -50,7 +50,7 @@ const server = createServer({requestTimeout:10000,headersTimeout:5000,keepAliveT
   active += 1;
   const pending = [];
   try {
-    const result = await worker.fetch(new Request(url), {COPY_TRADING_RELAY_PREFIX:relay,MACRO_LOCAL:true}, {waitUntil:task=>pending.push(task)});
+    const result = await worker.fetch(new Request(url), {COPY_TRADING_RELAY_PREFIX:relay,MACRO_LOCAL:true,MARK_PRICES_LOCAL:true}, {waitUntil:task=>pending.push(task)});
     // Binance responses are already decoded by fetch, so send the decoded length.
     const headers = new Headers(result.headers);
     for (const key of ['content-encoding','content-length','transfer-encoding','set-cookie','www-authenticate']) headers.delete(key);

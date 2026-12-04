@@ -1,4 +1,4 @@
-import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-trade-list';
+import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-holding-marks';
 
 (() => {
   'use strict';
@@ -19,16 +19,93 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
   let requestController = null;
   let statusMessage = '';
   let statusWarning = false;
+  const markInterval = 15000;
+  let markedRows = [];
+  let marks = new Map();
+  let marksTimer;
+  let marksRequest;
+  let marksKey = '';
+  let lastMarkAttempt = 0;
   const active = () => root.classList.contains('active') && !document.hidden;
   function schedule() { clearTimeout(timer); if (active()) timer = setTimeout(refresh, Math.max(0, 120000 - (Date.now() - lastCheckedAt))); }
   function activate() {
     clearTimeout(timer);
+    checkMarks();
     if (!active()) return;
     if (!snapshot || Date.now() - lastCheckedAt >= 120000) refresh();
     else schedule();
   }
   const number = value => value == null || !Number.isFinite(Number(value)) ? '—' :
     Number(value).toLocaleString('en-US', {maximumFractionDigits: 10});
+  const pnlFormat = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:2, signDisplay:'exceptZero'});
+  function paintMarks() {
+    const cutoff = Date.now() - 45000;
+    for (const {holding, priceCell, pnlCell} of markedRows) {
+      const mark = marks.get(holding.symbol);
+      const price = mark && mark.time >= cutoff ? mark.price : null;
+      priceCell.textContent = number(price);
+      priceCell.title = price === null ? '' : '币安标记价格 · ' + new Date(mark.time).toLocaleTimeString('zh-CN', {timeZone:'Asia/Shanghai'});
+      const pnl = estimateUnrealized(holding, price);
+      pnlCell.textContent = pnl ? `${pnlFormat.format(pnl.value)} ${pnl.quote}` : '—';
+      pnlCell.classList.toggle('metric-positive', pnl?.value >= .005);
+      pnlCell.classList.toggle('metric-negative', pnl?.value <= -.005);
+    }
+  }
+  function stopMarks() {
+    clearTimeout(marksTimer);
+    marksRequest?.abort();
+    marksRequest = null;
+    marksKey = '';
+  }
+  function checkMarks() {
+    clearTimeout(marksTimer);
+    if (!active() || !markedRows.length) {
+      stopMarks();
+      return;
+    }
+    const symbols = [...new Set(markedRows.map(({holding}) => holding.symbol))]
+      .filter(symbol => /^[\p{L}\p{N}_-]{1,32}$/u.test(symbol)).sort();
+    if (!symbols.length) {
+      stopMarks();
+      return;
+    }
+    const key = symbols.join(',');
+    paintMarks();
+    if (key === marksKey) {
+      if (marksRequest) return;
+      const wait = lastMarkAttempt + markInterval - Date.now();
+      if (wait > 0) {
+        marksTimer = setTimeout(checkMarks, wait);
+        return;
+      }
+    }
+    refreshMarks(key);
+  }
+  async function refreshMarks(key) {
+    marksRequest?.abort();
+    const controller = new AbortController();
+    marksRequest = controller;
+    marksKey = key;
+    lastMarkAttempt = Date.now();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch('./api/copy-trading/marks?' + new URLSearchParams({symbols:key}), {signal:controller.signal, cache:'no-store'});
+      if (!response.ok) return;
+      const data = await response.json();
+      if (marksRequest !== controller || !Array.isArray(data.marks)) return;
+      const symbols = new Set(key.split(','));
+      marks = new Map(data.marks.filter(mark => mark && symbols.has(mark.symbol) && Number.isFinite(mark.price) &&
+        mark.price > 0 && Number.isSafeInteger(mark.time) && mark.time <= Date.now() + 5000).map(mark => [mark.symbol, mark]));
+    } catch (_) {
+      // The freshness check keeps an unavailable or outdated mark out of P&L.
+    } finally {
+      clearTimeout(timeout);
+      if (marksRequest === controller) {
+        marksRequest = null;
+        checkMarks();
+      }
+    }
+  }
   function cell(row, value, className = '') {
     const td = document.createElement('td');
     if (value instanceof Node) td.append(value);
@@ -39,11 +116,13 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
   function holdingsTable(rows, values, message) {
     const body = byId('holdings-body');
     const fragment = document.createDocumentFragment();
+    markedRows = [];
     for (const item of rows) {
       const row = document.createElement('tr');
       if (item.record_id) row.dataset.recordId = item.record_id;
       if (item.operation_count != null) row.dataset.operationCount = item.operation_count;
       for (const value of values(item)) cell(row, ...value);
+      markedRows.push({holding:item, priceCell:row.querySelector('.copy-holding-price'), pnlCell:row.querySelector('.copy-holding-pnl')});
       fragment.append(row);
     }
     if (!rows.length) {
@@ -54,6 +133,7 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
       fragment.append(row);
     }
     body.replaceChildren(fragment);
+    checkMarks();
   }
   function renderTrades(trades, message) {
     const container = byId('trades');
@@ -187,11 +267,19 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
     byId('records-count').textContent = orderUnavailable ? '交易记录暂不可用' : `${trades.length} 笔 · 北京时间`;
     const operationText = operation => `${operation.action}\n${operation.time || '时间待确认'}\n价格 ${number(operation.price)} · 数量 ${number(operation.quantity)}`;
     const activity = row => {
-      if (!row.latest_operation) return '最近操作页未覆盖';
+      const reduced = row.closed_quantity > 0;
+      if (!row.latest_operation && !reduced) return '最近操作页未覆盖';
       const details = document.createElement('details');
       const summary = document.createElement('summary');
-      summary.textContent = `${row.latest_operation.action}\n${row.operation_count > 1 ? '共 ' + row.operation_count + ' 笔操作，点击展开' : '查看成交明细'}`;
+      summary.textContent = row.latest_operation
+        ? `${row.latest_operation.action}\n${row.operation_count > 1 ? '共 ' + row.operation_count + ' 笔操作，点击展开' : '查看成交明细'}`
+        : '查看已平部分';
       details.append(summary);
+      if (reduced) {
+        const closed = document.createElement('p');
+        closed.textContent = `已平数量 ${number(row.closed_quantity)} · 已平部分均价 ${number(row.close_price)}`;
+        details.append(closed);
+      }
       for (const operation of row.operations) {
         const item = document.createElement('p');
         item.textContent = operationText(operation);
@@ -199,24 +287,24 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
       }
       return details;
     };
-    const annotated = (value, hint) => {
+    const annotated = (value, hint, modifier = '') => {
       if (!hint) return value;
       const label = document.createElement('span');
       label.textContent = value || '—';
       const note = document.createElement('small');
-      note.className = 'copy-fill-note';
+      note.className = 'copy-fill-note' + (modifier ? ' ' + modifier : '');
       note.textContent = hint;
       label.append(note);
       return label;
     };
     holdingsTable(holdings, row => [
-        [`${row.symbol} / ${row.direction}`, row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
-        [row.status + (row.partial_closed ? '\n已部分平仓' : ''), 'copy-status-open'],
-        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : '')],
+        [annotated(`${row.symbol} / ${row.direction}`, row.status + (row.partial_closed ? ' · 已部分平仓' : ''), 'copy-holding-state'),
+          row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
         [number(row.entry_price)],
+        ['—', 'copy-holding-price'],
         [annotated(number(row.remaining_quantity), row.remaining_quantity != null && !row.estimated ? '按成交推算' : '')],
-        [number(row.close_price)],
-        [number(row.closed_quantity)],
+        ['—', 'copy-holding-pnl'],
+        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : '')],
         [activity(row), 'copy-activity'],
     ], holdingsUnavailable
       ? '持仓数据暂不可用，等待刷新'
@@ -293,8 +381,9 @@ import {mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-rec
   });
   button.addEventListener('click', refresh);
   window.addEventListener('app-view-change', activate);
+  window.addEventListener('pageshow', activate);
   document.addEventListener('visibilitychange', activate);
-  window.addEventListener('pagehide', () => clearTimeout(timer));
+  window.addEventListener('pagehide', () => { clearTimeout(timer); stopMarks(); });
   present();
   activate();
 })();
