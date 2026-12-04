@@ -424,7 +424,7 @@ body.modal-open { overflow: hidden; }
 .copy-trade-stats dt { color: var(--muted); font-size: 10px; }
 .copy-trade-stats dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }
 .copy-trade-empty { margin: 0; padding: 21px 13px; color: var(--muted); text-align: center; font-size: 12px; }
-.copy-trades-more { padding: 12px 13px; border-top: 1px solid var(--border); text-align: center; }
+.copy-trades-more:not([hidden]) { display: flex; gap: 8px; justify-content: center; padding: 12px 13px; border-top: 1px solid var(--border); }
 @media (max-width: 720px) {
   .copy-trade { grid-template-columns: minmax(0, 1fr); }
 }

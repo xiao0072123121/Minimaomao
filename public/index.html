@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Binance行情分析</title>
-  <link rel="stylesheet" href="paper-trading.css?v=20261204-copy-trades-more">
+  <link rel="stylesheet" href="paper-trading.css?v=20261204-copy-trade-batches">
 </head>
 <body class="monitor-active">
   <div class="app-shell">
@@ -174,7 +174,10 @@
             <div class="toolbar-actions"><label class="copy-filter">操作 <select id="copy-action-filter"><option value="">全部操作</option><option value="open">开仓 / 加仓</option><option value="close">平仓 / 减仓</option><option value="unknown">开平待确认</option></select></label></div>
           </div>
           <div id="copy-trades" class="copy-trades"><p class="copy-trade-empty">等待读取交易记录</p></div>
-          <div class="copy-trades-more" hidden><button id="copy-more-trades" class="secondary-button" type="button" aria-controls="copy-trades">更多</button></div>
+          <div class="copy-trades-more" hidden>
+            <button id="copy-more-trades" class="secondary-button" type="button" aria-controls="copy-trades">更多</button>
+            <button id="copy-collapse-trades" class="secondary-button" type="button" aria-controls="copy-trades" hidden>收起</button>
+          </div>
         </section>
         <p class="copy-footnote">推算使用最近20条公开操作和20条仓位记录，可能缺少更早的开仓或减仓。加仓按数量加权更新成本均价，减仓保留剩余仓位的成本均价。资料不足的数字以“—”显示。</p>
       </section>
@@ -295,6 +298,6 @@
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>
-  <script type="module" src="copy-trading.js?v=20261204-copy-trades-more"></script>
+  <script type="module" src="copy-trading.js?v=20261204-copy-trade-batches"></script>
 </body>
 </html>
