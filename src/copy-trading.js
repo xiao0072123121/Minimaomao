@@ -11,6 +11,7 @@ export const TRADERS = Object.freeze([
   {id:'4788776444236355328',name:'星辰社区-意钦'},
   {id:'4708220152086930177',name:'风雪哥'},
   {id:'5170016259600335617',name:'爽翻天'},
+  {id:'5152672783936404993',name:'Alpha猎手2026'},
 ]);
 export const REFRESH_SECONDS = 120;
 export const COPY_TRADES_PATH = '/api/copy-trading/trades';
