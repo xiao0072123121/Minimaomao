@@ -8,6 +8,7 @@ export const TRADERS = Object.freeze([
   {id:'4532994172262753536',name:'Sky株式会社'},
   {id:'5108371059752839168',name:'鎏渊'},
   {id:'5008273081378616064',name:'1000万u之路目前盈利十五万多u'},
+  {id:'4788776444236355328',name:'星辰社区-意钦'},
 ]);
 export const REFRESH_SECONDS = 120;
 export const COPY_TRADES_PATH = '/api/copy-trading/trades';
