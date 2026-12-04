@@ -72,11 +72,12 @@ class RelayTest(unittest.TestCase):
         second = records.get("order-history", ID, 2, 50)
         self.assertNotEqual(first, second)
         self.assertEqual(records.get("order-history", ID, 2, 50), second)
+        self.assertEqual(records.get("order-history", ID, 3, 200)["data"]["data"]["list"], [3])
         for section, page, size in [("position-history", 2, 50), ("order-history", 21, 50),
-                                    ("order-history", 1, 200), ("order-history", True, 50)]:
+                                    ("order-history", 1, 400), ("order-history", True, 50)]:
             with self.assertRaises(ValueError):
                 records.get(section, ID, page, size)
-        self.assertEqual(calls, [("order-history", ID, 1, 20), ("order-history", ID, 2, 50)])
+        self.assertEqual(calls, [("order-history", ID, 1, 20), ("order-history", ID, 2, 50), ("order-history", ID, 3, 200)])
 
     def test_source_request_is_fixed_and_anonymous(self):
         class Response:

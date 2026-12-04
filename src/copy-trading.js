@@ -13,8 +13,9 @@ export const COPY_TRADES_PATH = '/api/copy-trading/trades';
 const PREFIX = 'https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/';
 const MAX_BYTES = 128 * 1024;
 const PAGE_SIZE = 20;
-const HISTORY_PAGE_SIZE = 50;
+const HISTORY_PAGE_SIZE = 200;
 const HISTORY_PAGE_LIMIT = 20;
+const HISTORY_RETRY_MS = 8500;
 const WEEK_MS = 7 * 86400000;
 const entries = new Map();
 const pending = new Map();
@@ -118,7 +119,7 @@ async function fetchSection(section,fetcher,portfolioId,prefix,page = 1,size = P
 
 export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, now = Date.now, wait = ms => new Promise(resolve => setTimeout(resolve,ms)), memory = entries, inflight = pending} = {}) {
   async function load(section,portfolioId,origin,context,historyPage) {
-    const scope = historyPage ? `${section}/trades/${historyPage}` : section;
+    const scope = historyPage ? `${section}/trades/${HISTORY_PAGE_SIZE}/${historyPage}` : section;
     const cacheId = `${prefix}:${portfolioId}:${scope}`;
     const key = new Request(`${origin}/__lead_records_v2/${encodeURIComponent(prefix)}/${portfolioId}/${scope}`);
     let previous = memory.get(cacheId);
@@ -131,7 +132,8 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
         }
       } catch (_) { /* A missing or unusable edge cache does not make up data. */ }
     }
-    if (previous && now() - previous.attempt < REFRESH_SECONDS * 1000) {
+    const ttl = historyPage && previous?.error ? HISTORY_RETRY_MS : REFRESH_SECONDS * 1000;
+    if (previous && now() - previous.attempt < ttl) {
       memory.set(cacheId,previous);
       return previous;
     }
@@ -139,6 +141,7 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
     const task = (async () => {
       let result;
       try {
+        if (historyPage > 1) await wait(3000);
         const source = await fetchSection(section,fetcher,portfolioId,prefix,historyPage || 1,historyPage ? HISTORY_PAGE_SIZE : PAGE_SIZE);
         result = {data:source.data,fetched_at:source.fetched_at || new Date(now()).toISOString(),error:source.stale ? '采集暂时失败，保留上次成功记录' : null,diagnostic:source.stale ? {code:'SOURCE_STALE',upstream_host:new URL(prefix).hostname} : null};
       } catch (error) {
@@ -164,17 +167,20 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
     let oldest = Infinity;
     let fetchedAt = null;
     let warning = null;
+    let retryAfter = null;
     let complete = false;
     let descending = true;
     for (let page = 1; page <= HISTORY_PAGE_LIMIT; page++) {
-      if (page > 1) {
-        if (now() - checked >= 17000) break;
-        const cached = memory.get(`${prefix}:${portfolioId}:order-history/trades/${page}`);
-        if (!cached || now() - cached.attempt >= REFRESH_SECONDS * 1000) await wait(1200);
+      if (page > 1 && now() - checked >= 12500) {
+        retryAfter = 0;
+        break;
       }
       const saved = await load('order-history',portfolioId,origin,context,page);
       if (saved.error) warning = saved.error;
-      if (!saved.data) break;
+      if (!saved.data) {
+        retryAfter = HISTORY_RETRY_MS;
+        break;
+      }
       if (!fetchedAt || Date.parse(saved.fetched_at) < Date.parse(fetchedAt)) fetchedAt = saved.fetched_at;
       const keys = [];
       for (const raw of saved.data.list) {
@@ -199,7 +205,7 @@ export function createReader({fetcher = fetch, prefix = PREFIX, cache = null, no
     rows.sort((a,b) => (b.updated_ms || b.time_ms) - (a.updated_ms || a.time_ms));
     return {portfolio_id:portfolioId, status:complete ? warning ? 'stale' : 'ok' : fetchedAt ? 'partial' : 'unavailable',
       fetched_at:fetchedAt, rows, window_start:cutoff, checked_at:checked,
-      error:warning || (complete ? null : '暂未读完近 7 天的记录')};
+      error:warning || (complete ? null : '暂未读完近 7 天的记录'), retry_after_ms:retryAfter};
   }
 
   return async function snapshot(request,context) {

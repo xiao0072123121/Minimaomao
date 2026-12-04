@@ -13,8 +13,9 @@ MAX_BYTES = 128 * 1024
 TTL = 120
 PREFIX = "/minimaomao-data/lead-portfolio/"
 UPSTREAM = "https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/"
-HISTORY_PAGE_SIZE = 50
+HISTORY_PAGE_SIZES = (50, 200)
 HISTORY_PAGE_LIMIT = 20
+HISTORY_RETRY_SECONDS = 8
 
 
 class SourceFailure(Exception):
@@ -83,14 +84,16 @@ class Records:
         if type(page) is not int or type(size) is not int:
             raise ValueError("unsupported pagination")
         standard = (page, size) == (1, 20)
-        history = section == "order-history" and size == HISTORY_PAGE_SIZE and 1 <= page <= HISTORY_PAGE_LIMIT
+        history = section == "order-history" and size in HISTORY_PAGE_SIZES and 1 <= page <= HISTORY_PAGE_LIMIT
         if not standard and not history:
             raise ValueError("unsupported pagination")
         key = (section, portfolio_id, page, size)
         previous = self.entries.get(key)
         now = self.clock()
-        if previous and now - previous["attempt"] < TTL:
-            return previous
+        if previous:
+            ttl = HISTORY_RETRY_SECONDS if history and previous["error"] else TTL
+            if now - previous["attempt"] < ttl:
+                return previous
         try:
             data = self.fetch(section, portfolio_id) if standard else self.fetch(section, portfolio_id, page, size)
             value = {"data": data, "fetched_at": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat(), "error": None}

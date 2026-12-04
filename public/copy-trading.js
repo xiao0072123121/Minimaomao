@@ -339,12 +339,19 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     readingHistory = true;
     renderHistory();
     try {
-      const response = await fetch('./api/copy-trading/trades?portfolio_id=' + encodeURIComponent(portfolioId), {cache:'no-store', signal});
-      if (!response.ok) throw new Error('读取失败');
-      const data = await response.json();
-      if (sequence !== requestSequence) return;
-      if (data.portfolio_id !== portfolioId || !Array.isArray(data.rows) || data.status === 'unavailable') throw new Error('历史记录暂不可用');
-      history = data;
+      const url = './api/copy-trading/trades?portfolio_id=' + encodeURIComponent(portfolioId);
+      for (let attempt = 0; attempt < 5 && !signal.aborted && sequence === requestSequence; attempt++) {
+        const response = await fetch(url, {cache:'no-store', signal});
+        if (!response.ok) throw new Error('读取失败');
+        const data = await response.json();
+        if (sequence !== requestSequence) return;
+        if (data.portfolio_id !== portfolioId || !Array.isArray(data.rows)) throw new Error('历史记录暂不可用');
+        if (data.status !== 'unavailable') history = data;
+        else if (history?.status === 'ok') history = {...history, status:'stale'};
+        if (!Number.isFinite(data.retry_after_ms) || data.retry_after_ms < 0 || data.retry_after_ms > 10000) break;
+        present();
+        if (data.retry_after_ms && attempt < 4) await new Promise(resolve => setTimeout(resolve, data.retry_after_ms));
+      }
     } catch (_) {
       if (sequence !== requestSequence) return;
       if (history?.status === 'ok') history = {...history, status:'stale'};
@@ -363,7 +370,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     const sequence = ++requestSequence;
     const controller = new AbortController();
     requestController = controller;
-    const timeout = setTimeout(() => controller.abort(), 27000);
+    const timeout = setTimeout(() => controller.abort(), 65000);
     byId('refresh-state').textContent = '正在检查最新记录…';
     const weekRequest = refreshHistory(portfolioId, sequence, controller.signal);
     try {
