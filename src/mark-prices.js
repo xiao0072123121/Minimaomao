@@ -50,10 +50,11 @@ export function createMarkReader({fetcher = fetch, now = Date.now} = {}) {
       const relay = new URL('/minimaomao' + MARK_PRICES_PATH, relayOrigin);
       relay.searchParams.set('symbols', [...requested].join(','));
       try {
-        const response = await fetcher(relay, {signal:AbortSignal.timeout(7000), redirect:'error'});
+        const response = await fetcher(relay.href, {signal:AbortSignal.timeout(7000), redirect:'manual'});
+        if (!response.ok) return {http_status:503, error:'标记价格暂不可用', diagnostic:{upstream_status:response.status}};
         rows = (await readBoundedJson(response, 16 * 1024)).marks;
-      } catch (_) {
-        return {http_status:503, error:'标记价格暂不可用'};
+      } catch (error) {
+        return {http_status:503, error:'标记价格暂不可用', diagnostic:{code:error.diagnostic?.code || 'RELAY_UNAVAILABLE'}};
       }
     } else {
       const snapshot = await exchangeMarks();

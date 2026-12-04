@@ -9,6 +9,7 @@ const BINANCE_API_PREFIX = "/api/binance";
 const CLOUD_SYNC_PATH = "/api/sync";
 const CLOUD_ACCOUNT_ID = "primary";
 const COPY_TRADING_RELAY_PREFIX = "https://43-128-79-156.sslip.io/minimaomao-data/lead-portfolio/";
+const MARK_PRICES_RELAY_ORIGIN = new URL(COPY_TRADING_RELAY_PREFIX).origin;
 const MAX_SYNC_BODY_BYTES = 1_500_000;
 const BINANCE_API_HOSTS = [
   "https://fapi.binance.com",
@@ -43,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-holding-marks"
+    "X-App-Version": "20261204-mark-relay"
   };
 }
 
@@ -344,7 +345,7 @@ export default {
       return jsonResponse(body, http_status || 200);
     }
     if (pathname === MARK_PRICES_PATH) {
-      const relay = env.MARK_PRICES_LOCAL === true ? null : env.COPY_TRADING_RELAY_PREFIX || COPY_TRADING_RELAY_PREFIX;
+      const relay = env.MARK_PRICES_LOCAL === true ? null : MARK_PRICES_RELAY_ORIGIN;
       const {http_status, ...data} = await markPriceSnapshot(request, relay);
       return jsonResponse(data, http_status || 200);
     }
