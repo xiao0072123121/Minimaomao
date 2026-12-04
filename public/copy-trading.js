@@ -36,7 +36,7 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
     td.className = className;
     row.append(td);
   }
-  function table(id, rows, values, columns, message) {
+  function table(id, rows, values, message) {
     const body = byId(id);
     const fragment = document.createDocumentFragment();
     for (const item of rows) {
@@ -48,11 +48,18 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
     }
     if (!rows.length) {
       const row = document.createElement('tr');
+      row.className = 'empty-row';
       cell(row, message);
-      row.firstChild.colSpan = columns;
+      row.firstChild.colSpan = body.parentElement.tHead.rows[0].cells.length;
       fragment.append(row);
     }
     body.replaceChildren(fragment);
+  }
+  function showEmpty(count, message) {
+    for (const section of ['holdings', 'records']) {
+      byId(section + '-count').textContent = count;
+      table(section + '-body', [], null, message);
+    }
   }
   function sectionState(id, data, label) {
     const state = byId(id);
@@ -93,27 +100,36 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
         byId(section + '-state').textContent = '尚未取得这位带单员的记录';
         byId(section + '-state').classList.remove('copy-warning');
       }
-      byId('records-count').textContent = '等待读取';
-      table('records-body', [], () => [], 9, '等待读取当前带单员记录');
+      showEmpty('等待读取', '等待读取当前带单员记录');
       return;
     }
-    byId('position-visibility').textContent = !profile || snapshot.profile.status !== 'ok' ? '当前持仓公开情况待核验；仅按公开仓位状态展示。' : profile.positionShow === false ? '带单员隐藏了当前持仓；下方状态来自公开仓位记录，无法核实的操作显示“待确认”。' : '下方按公开仓位记录展示状态，公开记录可能延迟，不代表完整实时持仓。';
+    byId('position-visibility').textContent = !profile || snapshot.profile.status !== 'ok'
+      ? '当前持仓公开情况待核验，持仓状态以已获取的公开记录为准。'
+      : profile.positionShow === false
+        ? '带单员隐藏了当前持仓，正在持仓仅展示公开记录中可确认的仓位。'
+        : '正在持仓展示公开记录中可确认的仓位，数据可能延迟。';
     render();
   }
   function render() {
     if (!snapshot) return;
     const symbol = filter.value;
-    const records = mergeRecords(snapshot);
-    const rows = records.filter(row => (!symbol || row.symbol === symbol) && (!statusFilter.value || row.state === statusFilter.value));
-    const counts = records.reduce((sum,row) => { sum[row.state] += 1; return sum; }, {open:0,closed:0,unknown:0});
-    byId('records-count').textContent = `未平仓 ${counts.open} · 已平仓 ${counts.closed} · 待确认 ${counts.unknown} · 显示 ${rows.length} 条`;
+    const records = mergeRecords(snapshot).filter(row => !symbol || row.symbol === symbol);
+    const holdings = records.filter(row => row.state === 'open');
+    const history = records.filter(row => row.state !== 'open');
+    const status = statusFilter.value;
+    const trades = status ? history.filter(row => row.state === status) : history;
+    const closedCount = history.filter(row => row.state === 'closed').length;
+    const historyUnavailable = snapshot.orders.status === 'unavailable' && snapshot.positions.status === 'unavailable';
+    byId('holdings-count').textContent = snapshot.positions.status === 'unavailable' ? '仓位记录暂不可用' : `可确认持仓 ${holdings.length} 条`;
+    byId('records-count').textContent = historyUnavailable ? '交易记录暂不可用'
+      : `已平仓 ${closedCount} · 待确认 ${history.length - closedCount} · 显示 ${trades.length} 条`;
     const operationText = operation => `${operation.action}\n${operation.time || '时间待确认'}\n价格 ${number(operation.price)} · 数量 ${number(operation.quantity)}`;
     const activity = row => {
       if (!row.latest_operation) return '最近操作页未覆盖';
       if (row.operation_count === 1 && row.record_kind === 'operation') {
         const values = recordColumns(row);
         // One-way/unknown operations cannot be placed in open/close columns.
-        return row.record_kind === 'operation' && !values.entry_is_fill && !values.close_is_fill ? operationText(row.latest_operation) : row.latest_operation.action;
+        return !values.entry_is_fill && !values.close_is_fill ? operationText(row.latest_operation) : row.latest_operation.action;
       }
       const details = document.createElement('details');
       const summary = document.createElement('summary');
@@ -136,16 +152,26 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
       label.append(note);
       return label;
     };
-    table('records-body', rows, row => {
+    const columns = row => {
       const values = recordColumns(row);
       return [
-      [`${row.symbol} / ${row.direction}`, row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
-      [row.status + (row.partial_closed ? '\n已部分平仓' : ''), 'copy-status-' + row.state],
-      [tradeTime(values.opened_at,values.entry_is_fill ? '本次开/加仓成交' : '')], [number(values.entry_price)], [number(values.entry_quantity)],
-      [row.state === 'open' ? '未平仓' : tradeTime(values.closed_at,values.close_is_fill ? '本次平/减仓成交' : '')],
-      [number(values.close_price)], [number(values.closed_quantity)], [activity(row), 'copy-activity'],
-    ];
-    }, 9, snapshot.orders.status === 'unavailable' && snapshot.positions.status === 'unavailable' ? '公开记录暂不可用，等待刷新' : '当前筛选范围暂无开平仓记录');
+        [`${row.symbol} / ${row.direction}`, row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
+        [row.status + (row.partial_closed ? '\n已部分平仓' : ''), 'copy-status-' + row.state],
+        [tradeTime(values.opened_at, values.entry_is_fill ? '本次开/加仓成交' : '')],
+        [number(values.entry_price)],
+        [number(values.entry_quantity)],
+        ...(row.state === 'open' ? [] : [[tradeTime(values.closed_at, values.close_is_fill ? '本次平/减仓成交' : '')]]),
+        [number(values.close_price)],
+        [number(values.closed_quantity)],
+        [activity(row), 'copy-activity'],
+      ];
+    };
+    table('holdings-body', holdings, columns, snapshot.positions.status === 'unavailable'
+      ? '公开仓位记录暂不可用，等待刷新'
+      : symbol ? '当前品种暂无可确认的持仓记录' : '暂无可确认的公开持仓记录');
+    table('records-body', trades, columns, historyUnavailable
+      ? '公开记录暂不可用，等待刷新'
+      : '当前筛选范围暂无交易记录');
     sectionState('orders-state', snapshot.orders, '操作记录');
     sectionState('positions-state', snapshot.positions, '仓位记录');
   }
@@ -184,8 +210,7 @@ import {mergeRecords,recordColumns} from './copy-trading-records.js?v=20261126-e
         for (const section of ['orders', 'positions']) {
           byId(section + '-state').textContent = '尚未取得数据';
         }
-        byId('records-count').textContent = '尚未取得数据';
-        table('records-body', [], () => [], 9, '暂时无法读取记录');
+        showEmpty('尚未取得数据', '暂时无法读取记录');
       }
     } finally {
       clearTimeout(timeout);
