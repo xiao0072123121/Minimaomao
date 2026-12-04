@@ -404,7 +404,8 @@ body.modal-open { overflow: hidden; }
 .copy-view .copy-filter { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .copy-view .copy-filter select { max-width: 220px; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); background: #081620; }
 .copy-view .copy-holdings-table { min-width: 1040px; }
-.copy-view .copy-holdings-note { margin: 0; border-top: 1px solid var(--border); }
+.copy-view .copy-holdings-note { margin: 0; border-top: 1px solid var(--border); font-size: 10px; }
+.copy-holdings-table td { color: var(--text); }
 .copy-trade-date {
   margin: 0; padding: 7px 13px; border-bottom: 1px solid var(--border);
   color: var(--muted); background: var(--panel-2); font-size: 11px; font-variant-numeric: tabular-nums;
@@ -412,23 +413,30 @@ body.modal-open { overflow: hidden; }
 .copy-trade-list { list-style: none; padding: 0; margin: 0; }
 .copy-trade {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 8px 20px;
-  padding: 9px 13px; border-bottom: 1px solid var(--border); font-size: 12px;
+  padding: 9px 13px; border-bottom: 1px solid var(--border);
 }
+.copy-trade, .copy-holdings-table td { font-size: 12px; }
 .copy-trade-list:last-child .copy-trade:last-child { border-bottom: 0; }
 .copy-trade-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; min-width: 0; overflow-wrap: anywhere; }
-.copy-trade time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.copy-trade time, .copy-holdings-table td.copy-holding-time {
+  color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400;
+}
 .copy-trade-action { padding: 1px 6px; border-radius: 4px; background: var(--panel-3); color: var(--muted); font-weight: 650; }
 .copy-trade-action[data-side="BUY"] { color: var(--green); }
 .copy-trade-action[data-side="SELL"] { color: var(--red); }
 .copy-trade-stats { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin: 0; }
-.copy-trade-stats dt { color: var(--muted); font-size: 10px; }
-.copy-trade-stats dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }
+.copy-trade-stats dt, .copy-holdings-table th, .copy-view .copy-fill-note {
+  color: var(--muted); font-size: 10px; font-weight: 400;
+}
+.copy-trade-stats dd, .copy-holdings-table td { font-variant-numeric: tabular-nums; font-weight: 650; }
+.copy-holdings-table td.copy-holding-symbol { font-weight: 700; }
+.copy-trade-stats dd { margin: 0; overflow-wrap: anywhere; }
 .copy-trade-empty { margin: 0; padding: 21px 13px; color: var(--muted); text-align: center; font-size: 12px; }
 .copy-trades-more:not([hidden]) { display: flex; gap: 8px; justify-content: center; padding: 12px 13px; border-top: 1px solid var(--border); }
 @media (max-width: 720px) {
   .copy-trade { grid-template-columns: minmax(0, 1fr); }
 }
-.copy-view .copy-fill-note { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.copy-view .copy-fill-note { display: block; margin-top: 3px; }
 .copy-view .copy-holding-state { color: var(--gold); }
 .copy-view .copy-activity { white-space: pre-line; line-height: 1.7; min-width: 185px; }
 .copy-view .copy-activity summary { cursor: pointer; }

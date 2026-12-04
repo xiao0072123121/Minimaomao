@@ -332,16 +332,19 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       label.append(note);
       return label;
     };
-    holdingsTable(holdings, row => [
-        [annotated(`${row.symbol} / ${row.direction}`, row.status + (row.partial_closed ? ' · 已部分平仓' : ''), 'copy-holding-state'),
-          row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : ''],
+    holdingsTable(holdings, row => {
+      const state = [row.estimated ? '' : row.status, row.partial_closed ? '已部分平仓' : ''].filter(Boolean).join(' · ');
+      const directionClass = row.direction === '多' ? 'copy-long' : row.direction === '空' ? 'copy-short' : '';
+      return [
+        [annotated(`${row.symbol} / ${row.direction}`, state, 'copy-holding-state'), `copy-holding-symbol ${directionClass}`],
         [number(row.entry_price)],
         ['—', 'copy-holding-price'],
         [annotated(number(row.remaining_quantity), row.remaining_quantity != null && !row.estimated ? '按成交推算' : '')],
         ['—', 'copy-holding-pnl'],
-        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : '')],
+        [annotated(row.opened_at, row.record_kind === 'estimate' ? '首笔可见开仓' : ''), 'copy-holding-time'],
         [activity(row), 'copy-activity'],
-    ], holdingsUnavailable
+      ];
+    }, holdingsUnavailable
       ? '持仓数据暂不可用，等待刷新'
       : symbol ? '当前品种暂无可显示的持仓' : '暂无可显示的持仓');
     sectionState('orders-state', snapshot.orders, '操作记录');
