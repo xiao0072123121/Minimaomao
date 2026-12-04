@@ -412,7 +412,7 @@ body.modal-open { overflow: hidden; }
 }
 .copy-trade-list { list-style: none; padding: 0; margin: 0; }
 .copy-trade {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; gap: 8px 20px;
+  display: grid; grid-template-columns: clamp(16rem, 20vw, 20rem) minmax(0, 64rem); align-items: center; gap: 8px 20px;
   padding: 9px 13px; border-bottom: 1px solid var(--border);
 }
 .copy-trade, .copy-holdings-table td { font-size: 12px; }
