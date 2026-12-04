@@ -9,11 +9,14 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
   const filter = byId('symbol-filter');
   const actionFilter = byId('action-filter');
   const traderSelect = byId('trader-select');
+  const moreTrades = byId('more-trades');
+  const initialTradeCount = 20;
   const traderStates = new Map();
   let selectedId = traderSelect.value;
   let snapshot = null;
   let history = null;
   let readingHistory = false;
+  let showAllTrades = false;
   const weekMs = 7 * 86400000;
   let pending = false;
   let timer = null;
@@ -219,13 +222,18 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     const symbol = filter.value;
     const trades = tradeActivity(orders).filter(trade => trade.timeMs >= cutoff && trade.timeMs <= now &&
       (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
+    const visible = showAllTrades ? trades : trades.slice(0, initialTradeCount);
+    const remaining = trades.length - visible.length;
     const state = readingHistory ? '正在补齐' : history?.status === 'stale' ? '保留上次记录'
       : history?.status === 'partial' || !available && orders.length ? '仅显示已取得的记录'
       : !available ? '暂未取得记录' : '';
     const count = byId('records-count');
-    count.textContent = `最近 7 天 · ${trades.length} 笔 · 北京时间${state ? ' · ' + state : ''}`;
+    const total = number(trades.length);
+    count.textContent = `最近 7 天 · ${remaining ? `显示 ${visible.length} / ${total}` : total} 笔 · 北京时间${state ? ' · ' + state : ''}`;
     count.classList.toggle('copy-warning', !readingHistory && !!state);
-    renderTrades(trades, readingHistory ? '正在读取近 7 天的交易记录…'
+    moreTrades.parentElement.hidden = remaining === 0;
+    moreTrades.textContent = remaining > 0 ? `更多（剩余 ${number(remaining)} 笔）` : '更多';
+    renderTrades(visible, readingHistory ? '正在读取近 7 天的交易记录…'
       : !available || history.status === 'partial' ? '近 7 天的记录暂未读全'
       : '最近 7 天内，当前筛选范围暂无交易记录');
   }
@@ -412,8 +420,22 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       schedule();
     }
   }
-  filter.addEventListener('change', () => { render(); remember(); });
-  actionFilter.addEventListener('change', () => { render(); remember(); });
+  moreTrades.addEventListener('click', () => {
+    showAllTrades = true;
+    renderHistory();
+    const firstNewTrade = byId('trades').querySelectorAll('.copy-trade')[initialTradeCount];
+    if (firstNewTrade) {
+      firstNewTrade.tabIndex = -1;
+      firstNewTrade.focus();
+    }
+  });
+  for (const control of [filter, actionFilter]) {
+    control.addEventListener('change', () => {
+      showAllTrades = false;
+      render();
+      remember();
+    });
+  }
   traderSelect.addEventListener('change', () => {
     remember();
     requestController?.abort();
@@ -425,6 +447,7 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
     snapshot = saved?.snapshot || null;
     history = saved?.history || null;
     readingHistory = false;
+    showAllTrades = false;
     lastCheckedAt = saved?.lastCheckedAt || 0;
     present(saved?.symbol || '', saved?.action || '');
     setStatus(saved?.message || '等待读取这位带单员的记录', saved?.warning || false);

@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-weekly-trades-paging"
+    "X-App-Version": "20261204-copy-trades-more"
   };
 }
 
