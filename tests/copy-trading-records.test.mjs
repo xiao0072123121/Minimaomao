@@ -143,11 +143,30 @@ const currentPositions = {status:'ok',fetched_at:new Date(start+9000).toISOStrin
 const oneWayActivity = tradeActivity([...btc,...zec,tqqq,closeShort,flatPnl,unknown],
   {positions:[sol,tqqqPosition],currentPositions});
 assert.deepEqual(oneWayActivity.map(row => row.action),
-  ['买入（开平待确认）','平多','平空','平多','开空','开空','开多','开多']);
+  ['买入（开平待确认）','平多','含平空（开仓待确认）','平多','开空','开空','开多','开多']);
 assert.equal(oneWayActivity[1].evidence,'币安仓位历史','zero-profit closing can be identified from position records');
 assert.equal(oneWayActivity[3].evidence,'币安仓位历史');
 assert.equal(tradeActivity(zec.slice(0,1),{currentPositions})[0].kind,'unknown','an incomplete series cannot establish an opening');
 assert(tradeActivity(zec,{currentPositions:{...currentPositions,fetched_at:new Date(start+3500).toISOString()}})
   .every(row => row.kind === 'unknown'),'do not use a snapshot that predates the latest trade');
 assert.equal(tradeActivity([unknown],{positions:[{...sol,symbol:unknown.symbol}]})[0].kind,'unknown','ignore already closed intervals');
+
+const reversalTime = start+10000;
+const flipped = oneWay('BTCUSDT','SELL',10000,2,1);
+const oldLong = {...position('old-long','Long','All Closed',start,reversalTime+1,reversalTime),symbol:'BTCUSDT'};
+const newShort = {...position('new-short','Short','Partially Closed',reversalTime,null,reversalTime+3000),symbol:'BTCUSDT'};
+const [reversal] = tradeActivity([flipped],{positions:[oldLong,newShort]});
+assert.equal(reversal.kind,'reverse');
+assert.equal(reversal.action,'平多并开空');
+assert.equal(reversal.quantity,2,'retain a single transaction with its original quantity');
+const [onlyPnl] = tradeActivity([flipped]);
+assert.equal(onlyPnl.kind,'partial-close');
+assert.equal(onlyPnl.action,'含平多（开仓待确认）');
+const nearby = oneWay('BTCUSDT','SELL',9999,1);
+assert.deepEqual(tradeActivity([flipped,nearby],{positions:[oldLong,newShort]}).map(row => row.kind),
+  ['partial-close','unknown'],'do not tie a reversal to one of several nearly simultaneous executions');
+const [reverseLong] = tradeActivity([oneWay('BTCUSDT','BUY',10000,2)],{
+  positions:[{...oldLong,direction:'空'},{...newShort,direction:'多'}]
+});
+assert.equal(reverseLong.action,'平空并开多','a break-even reversal can still have both position records');
 console.log('copy records: weighted averages, reductions, full closes, reopens, hedge isolation, official boundaries and incomplete histories passed');

@@ -26,17 +26,21 @@ function historicalActions(trade, positions) {
   const filled = trade.timeMs;
   const openingDirection = trade.side === 'BUY' ? '多' : '空';
   const actions = new Set();
+  let openedAtFill = false, closedAtFill = false;
   for (const position of positions) {
     if (position.symbol !== trade.symbol || !['多', '空'].includes(position.direction)) continue;
     const opened = position.opened_ms;
     const ended = position.state === 'closed' ? position.closed_ms : position.state === 'open' ? position.updated_ms : null;
+    if (opened > 0 && position.direction === openingDirection && Math.abs(opened - filled) <= 1) openedAtFill = true;
+    if (ended > 0 && position.direction !== openingDirection && position.state === 'closed' &&
+        Math.abs(ended - filled) <= 1) closedAtFill = true;
     if (!(opened > 0 && ended >= opened)) continue;
     if (started >= opened - 1 && filled <= ended + 1) {
       if (position.direction === openingDirection && filled < ended - 1) actions.add('开' + position.direction);
       if (position.direction !== openingDirection && (started > opened + 1 || filled >= ended - 1)) actions.add('平' + position.direction);
     }
   }
-  return actions;
+  return {actions,reversal:openedAtFill && closedAtFill};
 }
 
 function currentOpeningTrades(trades, section) {
@@ -73,26 +77,34 @@ export function tradeActivity(orders, {positions = [], currentPositions} = {}) {
   const openings = currentOpeningTrades(trades, currentPositions);
   return trades.map(trade => {
     const effect = orderEffect(trade);
-    let action, evidence;
+    let action, evidence, kind;
     if (effect) {
       action = (effect === 1 ? '开' : '平') + (trade.position_side === 'LONG' ? '多' : '空');
     } else if (trade.position_side === 'BOTH' && ['BUY', 'SELL'].includes(trade.side)) {
       const opening = trade.side === 'BUY' ? '开多' : '开空';
       const closing = trade.side === 'BUY' ? '平空' : '平多';
-      const historical = historicalActions(trade, positions);
+      const {actions:historical,reversal} = historicalActions(trade, positions);
       const hasRealizedPnl = Number.isFinite(trade.realized_pnl) && trade.realized_pnl !== 0;
-      if (hasRealizedPnl && !historical.has(opening)) {
+      if (reversal && !trades.some(other => other !== trade && other.symbol === trade.symbol && Math.abs(other.timeMs - trade.timeMs) <= 2)) {
+        action = `${closing}并${opening}`;
+        kind = 'reverse';
+        evidence = '成交时间同时对应币安的旧仓平仓与反向开仓';
+      } else if (hasRealizedPnl && (reversal || !historical.has(closing))) {
+        action = `含${closing}（开仓待确认）`;
+        kind = 'partial-close';
+        evidence = '可确认包含平仓，公开记录不足以确认是否同时反向开仓';
+      } else if (hasRealizedPnl && historical.has(closing) && !historical.has(opening)) {
         action = closing;
-        evidence = historical.has(closing) ? '币安仓位历史' : '币安成交已实现盈亏显示该笔包含平仓';
-      } else if (!hasRealizedPnl && historical.size === 1) {
+        evidence = '币安仓位历史';
+      } else if (!reversal && !hasRealizedPnl && historical.size === 1) {
         [action] = historical;
         evidence = '币安仓位历史';
-      } else if (!historical.size && openings.has(trade)) {
+      } else if (!reversal && !historical.size && openings.has(trade)) {
         action = opening;
         evidence = '近期同向成交数量与币安公开持仓一致';
       }
     }
-    const kind = action?.startsWith('开') ? 'open' : action?.startsWith('平') ? 'close' : 'unknown';
+    kind ??= action?.startsWith('开') ? 'open' : action?.startsWith('平') ? 'close' : 'unknown';
     return {...trade, kind, action:action || trade.action || '方向待确认', evidence};
   });
 }

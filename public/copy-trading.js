@@ -1,4 +1,4 @@
-import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-copy-trade-actions';
+import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from './copy-trading-records.js?v=20261204-reversal-labels';
 
 (() => {
   'use strict';
@@ -228,8 +228,9 @@ import {estimateUnrealized,mergeRecords,reconstructHoldings,tradeActivity} from 
       positions:snapshot?.positions?.status === 'ok' ? snapshot.positions.rows : [],
       currentPositions:history?.status === 'ok' ? snapshot?.current_positions : null,
     });
+    const relatedActions = {reverse:['open','close'], 'partial-close':['close','unknown']};
     const trades = activity.filter(trade => trade.timeMs >= cutoff && trade.timeMs <= now &&
-      (!symbol || trade.symbol === symbol) && (!action || trade.kind === action));
+      (!symbol || trade.symbol === symbol) && (!action || trade.kind === action || relatedActions[trade.kind]?.includes(action)));
     const visible = trades.slice(0, tradeLimit);
     const remaining = trades.length - visible.length;
     const expanded = visible.length > tradeBatchSize;
