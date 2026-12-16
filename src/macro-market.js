@@ -2,7 +2,6 @@ const SYMBOLS = new Map([['DXY', '.DXY'], ['US10Y', 'US10Y']]);
 const QUOTE_URL = 'https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol';
 const ECB_URL = 'https://data-api.ecb.europa.eu/service/data/EXR/D.USD+JPY+GBP+CAD+SEK+CHF.EUR.SP00.A';
 const TREASURY_URL = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml';
-const RELAY_URL = 'https://43-128-79-156.sslip.io/minimaomao/api/macro/';
 const MAX_SOURCE_BYTES = 128 * 1024;
 const MAX_POINTS = 30;
 const cache = new Map();
@@ -92,20 +91,19 @@ async function readHistory(symbol) {
   return {symbol,points,source:'美国财政部 10 年期恒定期限收益率',sourceUrl:'https://home.treasury.gov/resource-center/data-chart-center/interest-rates'};
 }
 
-export async function macroSnapshot(request, direct) {
+export async function macroSnapshot(request) {
   const url = new URL(request.url);
   const kind = url.pathname.split('/').at(-1);
   const symbol = url.searchParams.get('symbol');
   if (request.method !== 'GET') return {http_status:405,error:'仅支持公开行情查询'};
   if (!SYMBOLS.has(symbol) || [...url.searchParams.keys()].join() !== 'symbol' || !['quote','history'].includes(kind)) return {http_status:400,error:'标的或查询参数无效'};
-  const key = `${direct ? 'direct' : 'relay'}:${kind}:${symbol}`;
+  const key = `${kind}:${symbol}`;
   const current = cache.get(key);
   if (current?.expires > Date.now()) return current.data;
   if (pending.has(key)) return pending.get(key);
   const read = async () => {
     try {
-      const data = direct ? await (kind === 'quote' ? readQuote(symbol) : readHistory(symbol))
-        : JSON.parse(await readText(`${RELAY_URL}${kind}?symbol=${symbol}`));
+      const data = await (kind === 'quote' ? readQuote(symbol) : readHistory(symbol));
       if (data?.symbol !== symbol || (kind === 'history' && !data?.points?.length) || (kind === 'quote' && !Number.isFinite(data?.value))) throw new Error('macro response invalid');
       cache.set(key,{data,expires:Date.now()+(data.stale ? 30000 : kind==='quote' ? 60000 : 1800000)});
       return data;
