@@ -98,7 +98,7 @@ export async function macroSnapshot(request, direct) {
   const symbol = url.searchParams.get('symbol');
   if (request.method !== 'GET') return {http_status:405,error:'仅支持公开行情查询'};
   if (!SYMBOLS.has(symbol) || [...url.searchParams.keys()].join() !== 'symbol' || !['quote','history'].includes(kind)) return {http_status:400,error:'标的或查询参数无效'};
-  const key = `${kind}:${symbol}`;
+  const key = `${direct ? 'direct' : 'relay'}:${kind}:${symbol}`;
   const current = cache.get(key);
   if (current?.expires > Date.now()) return current.data;
   if (pending.has(key)) return pending.get(key);

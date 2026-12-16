@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261216-structure"
+    "X-App-Version": "20261216-source-check"
   };
 }
 
@@ -335,20 +335,25 @@ async function handleBinanceApi(request, executionContext) {
 export default {
   async fetch(request, env, executionContext) {
     const pathname = new URL(request.url).pathname;
+    // Test direct public reads before retiring the existing relay. Both paths
+    // enforce the same symbol/portfolio lists and never forward user headers.
+    const direct = request.headers.get('X-Minimaomao-Source') === 'direct';
+    function publicData({http_status, ...data}) {
+      const response = jsonResponse(data, http_status || 200);
+      if (direct) response.headers.set('X-Minimaomao-Source', 'direct');
+      return response;
+    }
     if (pathname === '/api/macro/quote' || pathname === '/api/macro/history') {
-      const {http_status, ...data} = await macroSnapshot(request, env.MACRO_LOCAL === true);
-      return jsonResponse(data, http_status || 200);
+      return publicData(await macroSnapshot(request, direct || env.MACRO_LOCAL === true));
     }
     if (pathname === '/api/copy-trading' || pathname === COPY_TRADES_PATH) {
-      const data = await copyTradingSnapshot(request, executionContext, env.COPY_TRADING_RELAY_PREFIX || COPY_TRADING_RELAY_PREFIX);
-      const {http_status, ...body} = data;
-      return jsonResponse(body, http_status || 200);
+      const prefix = direct ? null : env.COPY_TRADING_RELAY_PREFIX || COPY_TRADING_RELAY_PREFIX;
+      return publicData(await copyTradingSnapshot(request, executionContext, prefix));
     }
     if (pathname === MARK_PRICES_PATH || pathname === LAST_PRICES_PATH) {
-      const relay = env.MARK_PRICES_LOCAL === true ? null : MARK_PRICES_RELAY_ORIGIN;
+      const relay = direct || env.MARK_PRICES_LOCAL === true ? null : MARK_PRICES_RELAY_ORIGIN;
       const readPrice = pathname === LAST_PRICES_PATH ? lastPriceSnapshot : markPriceSnapshot;
-      const {http_status, ...data} = await readPrice(request, relay);
-      return jsonResponse(data, http_status || 200);
+      return publicData(await readPrice(request, relay));
     }
     if (pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))) {
       return handleBinanceApi(request, executionContext);
