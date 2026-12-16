@@ -8,10 +8,14 @@
   const WS_ROOT = "wss://fstream.binance.com/ws";
   const HOUR = 60 * 60 * 1000;
   const FRAME_CONFIG = Object.freeze({
+    d1: { interval: "1d", ms: 24 * HOUR, limit: 320, label: "D1" },
     h4: { interval: "4h", ms: 4 * HOUR, limit: 1000, label: "H4" },
     h1: { interval: "1h", ms: HOUR, limit: 320, label: "H1" },
-    m15: { interval: "15m", ms: 15 * 60 * 1000, limit: 320, label: "M15" }
+    m15: { interval: "15m", ms: HOUR / 4, limit: 320, label: "M15" },
+    m5: { interval: "5m", ms: HOUR / 12, limit: 320, label: "M5" }
   });
+  const ANALYSIS_FRAMES = ["h4", "h1", "m15"];
+  const emptyFrames = () => Object.fromEntries(Object.keys(FRAME_CONFIG).map(key => [key, []]));
   const SYMBOLS = Object.freeze({
     XAUUSDT: { label: "黄金", base: "XAU" },
     BTCUSDT: { label: "比特币", base: "BTC" },
@@ -24,7 +28,6 @@
   const CACHE_MAX_AGE = 7 * 24 * HOUR;
   const PRICE_FALLBACK_INTERVAL = 15 * 1000;
   const DAY_STATS_REFRESH_INTERVAL = 60 * 1000;
-  const FRAME_REFRESH_INTERVAL = 15 * 60 * 1000;
   const MAX_RECONNECT_DELAY = 30 * 1000;
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -34,7 +37,9 @@
     priceAt: 0,
     dayStats: null,
     dayStatsAt: 0,
-    frames: { h4: [], h1: [], m15: [] },
+    frames: emptyFrames(),
+    loading: new Set(),
+    failed: new Set(),
     zones: [],
     volumeProfile: null,
     chartFrame: "h4",
@@ -227,59 +232,59 @@
     return [...byTime.values()].sort((a, b) => a.t - b.t).slice(-limit);
   }
 
-  async function requestFrame(frameKey, incremental, signal) {
+  async function loadFrame(frameKey) {
+    const { symbol, frames, loading, failed, abortController } = state;
+    if (loading.has(frameKey)) return;
     const config = FRAME_CONFIG[frameKey];
-    const limit = incremental ? 4 : config.limit;
-    const path = `/fapi/v1/klines?symbol=${encodeURIComponent(state.symbol)}&interval=${config.interval}&limit=${limit}`;
-    const payload = await fetchJson(path, signal);
-    if (!Array.isArray(payload)) throw new Error(`${config.label} K线格式无效`);
-    const now = Date.now();
-    return payload.map(compactKline).filter((candle) => candle && candle.ct < now);
+    const endTime = Math.floor(Date.now() / config.ms) * config.ms - 1;
+    if (frames[frameKey].at(-1)?.ct === endTime && !failed.has(frameKey)) return;
+    loading.add(frameKey);
+    try {
+      if (!frames[frameKey].length) {
+        const cached = await readFrameCache(symbol, frameKey).catch(() => []);
+        if (abortController.signal.aborted) return;
+        frames[frameKey] = cached.filter(bar => bar.ct <= endTime);
+        if (frames[frameKey].length && state.chartFrame === frameKey) renderChart();
+      }
+      const last = frames[frameKey].at(-1);
+      // Include one overlapping candle and fill any gap after a suspended tab.
+      const limit = last ? Math.min(config.limit, 1 + Math.ceil((endTime - last.ct) / config.ms)) : config.limit;
+      const path = `/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${config.interval}&limit=${limit}&endTime=${endTime}`;
+      const payload = await fetchJson(path, abortController.signal);
+      if (abortController.signal.aborted) return;
+      const closed = payload.map(compactKline).filter(bar => bar && bar.ct <= endTime);
+      if (!closed.length) throw new Error("无已收盘K线");
+      frames[frameKey] = mergeCandles(frames[frameKey], closed, config.limit);
+      writeFrameCache(symbol, frameKey, frames[frameKey]).catch(() => {});
+      failed.delete(frameKey);
+    } catch {
+      if (!abortController.signal.aborted) failed.add(frameKey);
+    } finally {
+      loading.delete(frameKey);
+    }
+    if (!abortController.signal.aborted) {
+      showFrameErrors();
+      if (ANALYSIS_FRAMES.includes(frameKey)) recalculateZones();
+      else if (state.chartFrame === frameKey) renderChart();
+    }
   }
 
-  async function loadFrames({ incremental = false, quiet = false } = {}) {
-    const generation = state.loadGeneration;
-    const symbol = state.symbol;
-    const signal = state.abortController?.signal;
-    if (!quiet) $("zone-state").textContent = "正在读取H4/H1收盘K线";
+  function showFrameErrors() {
+    const failures = [...state.failed].filter(key => ANALYSIS_FRAMES.includes(key) || key === state.chartFrame);
+    showError(failures.length ? `${failures.map(key => FRAME_CONFIG[key].label).join("/")} 历史价格更新失败，保留可用缓存，稍后重试。` : "");
+  }
 
-    if (!incremental) {
-      const [cachedH4, cachedH1, cachedM15] = await Promise.all([
-        readFrameCache(symbol, "h4"),
-        readFrameCache(symbol, "h1"),
-        readFrameCache(symbol, "m15")
-      ]);
-      if (generation !== state.loadGeneration || symbol !== state.symbol) return;
-      state.frames.h4 = cachedH4;
-      state.frames.h1 = cachedH1;
-      state.frames.m15 = cachedM15;
-      if (cachedH4.length || cachedH1.length) recalculateZones();
-    }
+  function loadFrames() {
+    if (state.macroActive) return;
+    for (const key of new Set([...ANALYSIS_FRAMES, state.chartFrame])) loadFrame(key);
+  }
 
-    const results = await Promise.allSettled([
-      requestFrame("h4", incremental, signal),
-      requestFrame("h1", incremental, signal),
-      requestFrame("m15", incremental, signal)
-    ]);
-    if (generation !== state.loadGeneration || symbol !== state.symbol) return;
-
-    const failures = [];
-    for (const [index, frameKey] of ["h4", "h1", "m15"].entries()) {
-      const result = results[index];
-      if (result.status === "fulfilled" && result.value.length) {
-        state.frames[frameKey] = mergeCandles(state.frames[frameKey], result.value, FRAME_CONFIG[frameKey].limit);
-        writeFrameCache(symbol, frameKey, state.frames[frameKey]);
-      } else if (!state.frames[frameKey].length) {
-        failures.push(FRAME_CONFIG[frameKey].label);
-      }
-    }
-
-    recalculateZones();
-    if (failures.length) {
-      showError(`${failures.join("/")} 历史价格暂时不可用；页面会保留本地缓存并自动重试。`);
-    } else {
-      showError("");
-    }
+  function scheduleFrames() {
+    const minute = 60000;
+    state.frameRefreshTimer = setTimeout(() => {
+      loadFrames();
+      scheduleFrames();
+    }, minute - Date.now() % minute + 2000);
   }
 
   async function requestPriceOnce() {
@@ -557,20 +562,102 @@
     return element;
   }
 
+  const layers = [...document.querySelectorAll("[data-layer]")];
+  const analyses = new WeakMap();
+
+  function drawStructure(svg, bars, meta) {
+    if (!analyses.has(bars)) analyses.set(bars, window.MarketStructure.analyze(bars));
+    const structure = analyses.get(bars);
+    $("structure-state").textContent = structure.status;
+    const { plot, step, candles, width, height, y, details } = meta;
+    const offset = bars.length - candles.length;
+    const right = width - plot.right;
+    const x = index => Math.max(plot.left, plot.left + (index - offset + .5) * step);
+    const boxes = [];
+    const drawn = new Set();
+    const note = (index, text) => {
+      if (index >= offset) details[index - offset].push(text);
+    };
+    // Prefer external labels at shared swings. All values remain in the hover details.
+    function label(text, center, baseline, color, sign, size) {
+      const radius = text.length * size * .33 + 3;
+      const cx = clamp(center, plot.left + radius, right - radius);
+      for (let n = 0; n < 3; n++) {
+        const cy = baseline - sign * (11 + 15 * n);
+        if (cy < 9 || cy > height - plot.bottom - 1) continue;
+        if (boxes.some(box => Math.abs(cx - box.x) < radius + box.radius && Math.abs(cy - box.y) < 14)) continue;
+        const first = Math.max(0, Math.floor((cx - radius - plot.left) / step));
+        const last = Math.min(candles.length - 1, Math.floor((cx + radius - plot.left) / step));
+        if (candles.slice(first, last + 1).some(bar => cy + 6 > y(bar.h) && cy - 6 < y(bar.l))) continue;
+        const el = svgElement("text", { x: cx, y: cy + 4, fill: color, "font-size": size, "font-weight": 650, "text-anchor": "middle" });
+        el.textContent = text;
+        svg.append(el);
+        boxes.push({ x: cx, y: cy, radius });
+        return;
+      }
+    }
+    for (const button of layers) {
+      const key = button.dataset.layer;
+      const { swings, events, direction, protection, transition } = structure[key];
+      const name = key === "external" ? "外部" : "内部";
+      const color = getComputedStyle(button).getPropertyValue("--layer-color").trim();
+      const status = transition ? "过渡" : direction > 0 ? "多头" : direction < 0 ? "空头" : "待确认";
+      const protectedText = direction > 0 ? "保护低点" : "保护高点";
+      button.querySelector("span").textContent = status + (protection ? ` · ${protectedText} ${formatPrice(protection.price)}` : "");
+      if (button.getAttribute("aria-pressed") !== "true") continue;
+      const external = key === "external";
+      function segment(level, end, text) {
+        const lineY = y(level.price);
+        if (lineY < plot.top || lineY > height - plot.bottom) return;
+        const start = x(level.index);
+        const id = [level.price, end, text].join(":");
+        if (drawn.has(id)) return;
+        drawn.add(id);
+        svg.append(svgElement("line", { x1: start, x2: end, y1: lineY, y2: lineY,
+          stroke: color, "stroke-width": external ? 1.4 : 1, "stroke-dasharray": external ? "none" : "4 3", opacity: .82 }));
+        label(text, (start + end) / 2, lineY, color, level.side, external ? 12 : 11);
+      }
+      if (protection) segment(protection, right, protectedText);
+      for (const event of events) {
+        if (event.index < offset) continue;
+        const text = event.type + (event.side > 0 ? "↑" : "↓");
+        note(event.index, `${name} ${text} · ${formatPrice(event.level.price)}`);
+        segment(event.level, x(event.index), text);
+      }
+      for (const pivot of swings) {
+        if (pivot.index < offset) continue;
+        note(pivot.index, `${name} ${pivot.label} · ${formatPrice(pivot.price)} · ${formatTime(bars[pivot.confirmed].ct + 1)} 确认`);
+        if (drawn.has(pivot.index)) continue;
+        drawn.add(pivot.index);
+        svg.append(svgElement("circle", { cx: x(pivot.index), cy: y(pivot.price), r: external ? 3 : 2, fill: color }));
+        label(pivot.label, x(pivot.index), y(pivot.price), color, pivot.side, external ? 12 : 10);
+      }
+    }
+  }
+
   function renderChart() {
     const svg = $("price-chart");
     const allCandles = state.frames[state.chartFrame];
+    const title = `${FRAME_CONFIG[state.chartFrame].label} K线`;
+    $("chart-title").textContent = title;
+    $("chart-tooltip").classList.remove("visible");
+    svg.setAttribute("aria-label", `${state.symbol} ${title}与市场结构`);
+    const width = svg.clientWidth || 1200;
+    const height = svg.clientHeight || 480;
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     if (!allCandles.length) {
-      svg.innerHTML = '<text x="600" y="240" text-anchor="middle" fill="#8ca0b2" font-size="14">等待历史价格</text>';
+      const message = state.failed.has(state.chartFrame) ? "暂无数据，稍后重试" : "等待历史价格…";
+      svg.innerHTML = `<text x="50%" y="50%" text-anchor="middle" fill="#8ca0b2" font-size="14">${message}</text>`;
+      $("structure-state").textContent = message;
+      $("chart-note").textContent = "";
+      layers.forEach(button => { button.querySelector("span").textContent = "—"; });
       state.chartMeta = null;
       return;
     }
 
     const count = clamp(state.visibleBars, 30, allCandles.length);
     const candles = allCandles.slice(-count);
-    const width = 1200;
-    const height = 480;
-    const plot = { left: 18, right: 88, top: 16, bottom: 38 };
+    const plot = { left: 12, right: 81, top: 18, bottom: 38 };
     const plotWidth = width - plot.left - plot.right;
     const plotHeight = height - plot.top - plot.bottom;
     let minimum = Math.min(...candles.map((candle) => candle.l));
@@ -581,7 +668,7 @@
     const span = Math.max(maximum - minimum, 1e-9);
     const y = (price) => plot.top + (maximum - price) / span * plotHeight;
     const step = plotWidth / candles.length;
-    const bodyWidth = clamp(step * .62, 1.4, 10);
+    const bodyWidth = clamp(step * .62, .55, 10);
 
     svg.replaceChildren();
     for (let index = 0; index <= 5; index += 1) {
@@ -611,18 +698,19 @@
       }));
     });
 
-    const labelEvery = Math.max(1, Math.floor(candles.length / 5));
+    const labelEvery = Math.ceil(candles.length / clamp(Math.floor(plotWidth / 105), 2, 6));
     for (let index = 0; index < candles.length; index += labelEvery) {
       const label = svgElement("text", {
-        x: plot.left + step * (index + .5), y: height - 13, fill: "#8ca0b2", "font-size": 10, "text-anchor": "middle"
+        x: Math.max(48, plot.left + step * (index + .5)), y: height - 13, fill: "#8ca0b2", "font-size": 10, "text-anchor": "middle"
       });
-      label.textContent = formatTime(candles[index].t);
+      label.textContent = state.chartFrame === "d1" ? formatTime(candles[index].t).split(" ")[0] : formatTime(candles[index].t);
       svg.append(label);
     }
 
-    state.chartMeta = { candles, plot, width, height, step, y };
-    $("chart-title").textContent = `${FRAME_CONFIG[state.chartFrame].label} K线`;
-    $("chart-note").textContent = `${candles.length}根已收盘K线 · ${formatTime(candles[0].t)} 至 ${formatTime(candles.at(-1).t)}`;
+    state.chartMeta = { candles, plot, width, height, step, y, details: candles.map(() => []) };
+    drawStructure(svg, allCandles, state.chartMeta);
+    const source = state.failed.has(state.chartFrame) ? "缓存 · " : "";
+    $("chart-note").textContent = `${source}${candles.length}根已收盘K线 · ${formatTime(candles[0].t)} 至 ${formatTime(candles.at(-1).ct + 1)}`;
   }
 
   function handleChartPointer(event) {
@@ -638,20 +726,35 @@
     const wrap = $("chart-wrap").getBoundingClientRect();
     const x = event.clientX - wrap.left;
     const y = event.clientY - wrap.top;
-    tooltip.style.left = `${clamp(x + 18, 8, wrap.width - 190)}px`;
-    tooltip.style.top = `${clamp(y + 18, 8, wrap.height - 145)}px`;
+    for (const detail of meta.details[index]) {
+      const line = document.createElement("div");
+      line.className = "structure-detail";
+      line.textContent = detail;
+      tooltip.append(line);
+    }
     tooltip.classList.add("visible");
+    tooltip.style.left = `${clamp(x + 18, 8, wrap.width - tooltip.offsetWidth - 8)}px`;
+    tooltip.style.top = `${clamp(y + 18, 8, wrap.height - tooltip.offsetHeight - 8)}px`;
   }
 
   function bindEvents() {
+    layers.forEach(button => button.addEventListener("click", () => {
+      button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+      renderChart();
+    }));
     document.querySelectorAll(".symbol-button").forEach((button) => {
       button.addEventListener("click", () => switchSymbol(button.dataset.symbol));
     });
     document.querySelectorAll(".frame-button").forEach((button) => {
       button.addEventListener("click", () => {
         state.chartFrame = button.dataset.frame;
-        document.querySelectorAll(".frame-button").forEach((candidate) => candidate.classList.toggle("active", candidate === button));
+        showFrameErrors();
+        document.querySelectorAll(".frame-button").forEach((candidate) => {
+          candidate.classList.toggle("active", candidate === button);
+          candidate.setAttribute("aria-pressed", String(candidate === button));
+        });
         renderChart();
+        loadFrame(state.chartFrame);
       });
     });
     $("price-chart").addEventListener("pointermove", handleChartPointer);
@@ -664,7 +767,7 @@
       state.visibleBars = clamp(Math.round(state.visibleBars * (1 + direction * .12)), 30, total);
       renderChart();
     }, { passive: false });
-    window.addEventListener("resize", renderChart, { passive: true });
+    new ResizeObserver(renderChart).observe($("chart-wrap"));
     window.addEventListener("paper-positions-changed", renderChart);
     window.addEventListener("beforeunload", cleanup);
   }
@@ -674,7 +777,7 @@
     clearTimeout(state.reconnectTimer);
     clearInterval(state.pricePollTimer);
     clearInterval(state.dayStatsTimer);
-    clearInterval(state.frameRefreshTimer);
+    clearTimeout(state.frameRefreshTimer);
     if (state.priceSocket) {
       state.priceSocket.onclose = null;
       state.priceSocket.close();
@@ -748,7 +851,9 @@
     state.priceAt = 0;
     state.dayStats = null;
     state.dayStatsAt = 0;
-    state.frames = { h4: [], h1: [], m15: [] };
+    state.frames = emptyFrames();
+    state.loading = new Set();
+    state.failed = new Set();
     state.zones = [];
     state.volumeProfile = null;
     state.zoneRoleSignature = "";
@@ -771,7 +876,7 @@
     requestPriceOnce();
     requestDayStats();
     connectPriceSocket();
-    await loadFrames();
+    loadFrames();
   }
 
   async function start() {
@@ -784,7 +889,7 @@
       }
     }, PRICE_FALLBACK_INTERVAL);
     state.dayStatsTimer = setInterval(() => { if (!state.macroActive) requestDayStats(); }, DAY_STATS_REFRESH_INTERVAL);
-    state.frameRefreshTimer = setInterval(() => { if (!state.macroActive) loadFrames({ incremental: true, quiet: true }); }, FRAME_REFRESH_INTERVAL);
+    scheduleFrames();
   }
 
   window.marketMonitor = {

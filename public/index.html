@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Binance行情分析</title>
-  <link rel="stylesheet" href="paper-trading.css?v=20261204-copy-trade-spacing">
+  <link rel="stylesheet" href="paper-trading.css?v=20261216-structure">
 </head>
 <body class="monitor-active">
   <div class="app-shell">
@@ -108,20 +108,26 @@
           </aside>
         </div>
 
-        <section class="panel monitor-chart-card">
+        <section class="panel monitor-chart-card structure-chart">
           <div class="chart-head">
-            <div><h2 id="chart-title">H4 K线</h2><p>正常已收盘K线，不叠加支撑压力区域</p></div>
+            <div class="structure-title"><h2 id="chart-title">H4 K线</h2><strong id="structure-state" aria-live="polite">等待数据</strong></div>
             <div class="frame-group" role="group" aria-label="图表周期">
-              <button class="frame-button active" data-frame="h4" type="button">4小时</button>
-              <button class="frame-button" data-frame="h1" type="button">1小时</button>
-              <button class="frame-button" data-frame="m15" type="button">15分钟</button>
+              <button class="frame-button" data-frame="d1" type="button" aria-pressed="false">D1</button>
+              <button class="frame-button active" data-frame="h4" type="button" aria-pressed="true">H4</button>
+              <button class="frame-button" data-frame="h1" type="button" aria-pressed="false">H1</button>
+              <button class="frame-button" data-frame="m15" type="button" aria-pressed="false">M15</button>
+              <button class="frame-button" data-frame="m5" type="button" aria-pressed="false">M5</button>
             </div>
           </div>
+          <div class="structure-layers" role="group" aria-label="图上结构标记">
+            <button type="button" data-layer="external" aria-pressed="true"><b>外部结构</b><span>—</span></button>
+            <button type="button" data-layer="internal" aria-pressed="true"><b>内部结构</b><span>—</span></button>
+          </div>
           <div id="chart-wrap" class="chart-wrap">
-            <svg id="price-chart" viewBox="0 0 1200 480" preserveAspectRatio="none" role="img" aria-label="4小时、1小时和15分钟K线图"></svg>
+            <svg id="price-chart" viewBox="0 0 1200 480" preserveAspectRatio="none" role="img" aria-label="市场结构K线图"></svg>
             <div id="chart-tooltip" class="chart-tooltip"></div>
           </div>
-          <div class="chart-foot"><span>红色上涨，绿色下跌；图中不显示支撑压力色带。</span><span id="chart-note">等待历史价格…</span></div>
+          <div class="chart-foot"><span>红涨绿跌 · HH / LH 高点抬升 / 降低 · HL / LL 低点抬升 / 降低 · BOS 结构突破 · CHoCH 结构转变</span><span id="chart-note">等待历史价格…</span></div>
         </section>
         </div>
 
@@ -292,7 +298,8 @@
   <script src="volume-profile.js?v=20260821-low-load-profile-v1"></script>
   <script src="price-action-zones.js?v=20260825-major-zones-v1"></script>
   <script src="macro-monitor.js?v=20261130-macro-monitor"></script>
-  <script src="binance-xau.js?v=20261130-macro-monitor"></script>
+  <script src="market-structure.js?v=20261216-structure"></script>
+  <script src="binance-xau.js?v=20261216-structure"></script>
   <script src="liquidation-calculator.js?v=20260821-binance-liquidation-v1"></script>
   <script src="cloud-sync.js?v=20260822-cloud-sync-v1"></script>
   <script src="paper-trading.js?v=20261126-public-access"></script>

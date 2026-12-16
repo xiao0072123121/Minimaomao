@@ -22,7 +22,7 @@ const BINANCE_ENDPOINTS = new Set([
   "/fapi/v1/ticker/24hr"
 ]);
 const BINANCE_SYMBOLS = new Set(["XAUUSDT", "BTCUSDT", "SNDKUSDT", "SKHYNIXUSDT"]);
-const BINANCE_INTERVALS = new Set(["15m", "1h", "4h"]);
+const BINANCE_INTERVALS = new Set(["1d", "4h", "1h", "15m", "5m"]);
 export function isPublicDataPath(pathname) {
   return ['/api/copy-trading',COPY_TRADES_PATH,MARK_PRICES_PATH,LAST_PRICES_PATH,'/api/macro/quote','/api/macro/history'].includes(pathname) || (
     pathname.startsWith(BINANCE_API_PREFIX) && BINANCE_ENDPOINTS.has(pathname.slice(BINANCE_API_PREFIX.length))
@@ -31,7 +31,7 @@ export function isPublicDataPath(pathname) {
 const PUBLIC_ASSETS = new Set([
   "/", "/index", "/index.html", "/copy-trading", "/copy-trading.html",
   "/paper-trading.css", "/paper-trading.js", "/binance-xau.js", "/price-action-zones.js",
-  "/volume-profile.js", "/liquidation-calculator.js", "/cloud-sync.js",
+  "/volume-profile.js", "/market-structure.js", "/liquidation-calculator.js", "/cloud-sync.js",
   "/copy-trading.js", "/copy-trading-records.js", "/macro-monitor.js", "/robots.txt"
 ]);
 
@@ -44,7 +44,7 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "X-App-Version": "20261204-reversal-labels"
+    "X-App-Version": "20261216-structure"
   };
 }
 

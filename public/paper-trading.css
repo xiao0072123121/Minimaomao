@@ -153,6 +153,29 @@ body:not(.monitor-active) .symbol-switcher { display: none; }
 .monitor-chart-card { margin-top: 14px; overflow: hidden; }
 .monitor-chart-card .chart-head { padding: 14px 16px 10px; }
 .monitor-chart-card .chart-wrap { height: 500px; }
+.structure-chart .chart-head, .structure-chart .chart-foot { flex-wrap: wrap; }
+.structure-title, .structure-layers, .structure-layers button { display: flex; align-items: center; gap: 12px; }
+.structure-title strong { color: var(--gold); font-size: 13px; }
+.structure-layers { flex-wrap: wrap; gap: 6px 22px; padding: 0 16px 12px; }
+.structure-layers button {
+  --layer-color: #f4c66c;
+  border: 0; background: transparent; cursor: pointer; padding: 3px 0; gap: 7px;
+  font-size: 12px; font-variant-numeric: tabular-nums; color: #c0ceda;
+}
+.structure-layers button::before { content: ""; width: 20px; border-top: 2px solid var(--layer-color); }
+.structure-layers button[data-layer="internal"] { --layer-color: #82bdff; }
+.structure-layers button[data-layer="internal"]::before { border-top-style: dashed; }
+.structure-layers b { color: var(--layer-color); }
+.structure-layers button[aria-pressed="false"] { --layer-color: var(--muted); color: var(--muted); }
+.structure-layers button[aria-pressed="false"] b { text-decoration: line-through; }
+.structure-chart .chart-foot { font-size: 11px; color: #97aebe; }
+.structure-chart .chart-tooltip { max-width: calc(100% - 16px); }
+.structure-detail { padding-top: 4px; color: #bfd3e6; }
+@media (max-width: 560px) {
+  .structure-chart .frame-group { flex: 1 0 100%; }
+  .structure-chart .frame-button { flex: 1; padding: 7px 4px; }
+  .structure-layers button { font-size: 11px; }
+}
 .macro-chart-wrap { height: clamp(220px, 35vw, 340px); margin: 0 12px; }
 .macro-chart-wrap svg { display: block; width: 100%; height: 100%; }
 #macro-monitor a { color: var(--muted); text-underline-offset: 3px; }
